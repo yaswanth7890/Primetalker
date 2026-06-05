@@ -1,4 +1,5 @@
 package com.example.myapplication
+import com.primetalker.app.R
 
 import android.view.LayoutInflater
 import android.view.ViewGroup

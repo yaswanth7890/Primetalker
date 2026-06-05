@@ -12,11 +12,12 @@ import kotlinx.coroutines.withContext
 object ChatHistorySync {
 
     private const val URL =
-        "https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/history"
+        "${NetworkConfig.BASE_URL}/chat/history"
 
     suspend fun sync(context: Context, identity: String) {
 
         withContext(Dispatchers.IO) {
+
 
             try {
 
@@ -43,8 +44,7 @@ object ChatHistorySync {
                     val from = m.getString("from_identity")
                     val to = m.getString("to_identity")
 
-                    val encrypted = m.getString("original_text")
-                    val text = CryptoUtils.decrypt(encrypted)
+                    val text = m.getString("original_text")  // backend already decrypted
 
                     val peer =
                         if (from == identity) to else from
@@ -53,6 +53,8 @@ object ChatHistorySync {
 
                     if (exists == null) {
 
+                        if (text.isBlank()) continue
+
                         dao.insert(
                             ChatEntity(
                                 messageId = messageId,
@@ -60,12 +62,19 @@ object ChatHistorySync {
                                 peerIdentity = peer,
                                 fromIdentity = from,
                                 originalText = text,
-                                timestamp = System.currentTimeMillis(),
-                                isRead = true,
-                                status = "DELIVERED"
+                                timestamp = if (m.has("timestamp")) m.getLong("timestamp") else System.currentTimeMillis(),
+                                isRead = (from != identity),
+                                status = if (from == identity) "SENT" else "DELIVERED",
+                                readSynced = true
                             )
                         )
 
+                    } else {
+
+                        // 🔥 IMPORTANT FIX: overwrite encrypted text
+                        if (text.isNotBlank()) {
+                            dao.updateMessageText(messageId, text)
+                        }
                     }
                 }
 
@@ -79,6 +88,16 @@ object ChatHistorySync {
                     "History sync failed: ${e.message}"
                 )
             }
+
+        }
+
+    }
+    private fun looksEncrypted(text: String): Boolean {
+        return try {
+            val decoded = android.util.Base64.decode(text, android.util.Base64.NO_WRAP)
+            decoded.size > 20
+        } catch (e: Exception) {
+            false
         }
     }
 }

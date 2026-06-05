@@ -1,11 +1,10 @@
 package com.example.myapplication
+import com.primetalker.app.R
 
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.CountDownTimer
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.Button
@@ -39,7 +38,7 @@ class LoginActivity : AppCompatActivity() {
 
     private var countDownTimer: CountDownTimer? = null
     private val timerDuration: Long = 30_000 // 30 sec
-    private val BASE_URL = "https://nodical-earlie-unyieldingly.ngrok-free.dev" // ✅ Update here when deployed
+    private val BASE_URL = "https://primtalker-fqc4cfeffmh0hne6.canadacentral-01.azurewebsites.net" // ✅ Update here when deployed
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -239,17 +238,26 @@ class LoginActivity : AppCompatActivity() {
     // ================== ✅ Auto Login ==================
     private fun tryAutoLogin(): Boolean {
         val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
+
         val access = prefs.getString("access_token", null)
         val refresh = prefs.getString("refresh_token", null)
         val exp = prefs.getLong("access_expiry_epoch", 0L)
+        val identity = prefs.getString("identity", null)
 
+        // ✅ Case 1: Valid token
         if (!access.isNullOrEmpty() && System.currentTimeMillis() < exp) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                openMainActivity()
-            }, 700)
+            openMainActivity()
             return true
         }
 
+        // ✅ Case 2: OFFLINE / backend down → allow entry if user already logged once
+        if (!identity.isNullOrEmpty()) {
+            Log.w("Login", "⚠️ Offline login allowed")
+            openMainActivity()
+            return true
+        }
+
+        // ✅ Case 3: Try refresh (only if possible)
         if (!refresh.isNullOrEmpty()) {
             val deviceId = generateDeviceId()
             lifecycleScope.launch {
@@ -262,6 +270,7 @@ class LoginActivity : AppCompatActivity() {
                 if (r.ok) {
                     val newAccess = r.access_token ?: r.token
                     val mins = r.access_expires_in_minutes ?: 60
+
                     prefs.edit()
                         .putString("access_token", newAccess)
                         .putString("refresh_token", r.refresh_token ?: refresh)
@@ -270,13 +279,12 @@ class LoginActivity : AppCompatActivity() {
                             System.currentTimeMillis() + mins * 60_000L
                         )
                         .apply()
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        openMainActivity()
-                    }, 700)
+
+                    openMainActivity()
                 }
             }
-            return false
         }
+
         return false
     }
 

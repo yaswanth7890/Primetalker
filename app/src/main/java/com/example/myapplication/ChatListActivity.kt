@@ -1,5 +1,5 @@
 package com.example.myapplication
-
+import com.primetalker.app.R
 import android.content.Intent
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
@@ -20,8 +20,11 @@ import android.content.Context
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import androidx.core.widget.addTextChangedListener
-
-
+import com.example.myapplication.db.ChatListItem
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import android.view.ViewGroup
+import androidx.core.view.WindowCompat
 
 
 class ChatListActivity : AppCompatActivity() {
@@ -35,7 +38,8 @@ class ChatListActivity : AppCompatActivity() {
     private lateinit var dockTranslate: LinearLayout
     private lateinit var dockCalls: LinearLayout
     private lateinit var dockSettings: LinearLayout
-
+    private var fullChatList: List<ChatListItem> = listOf()
+    private var fullContactList: List<String> = listOf()
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             loadChats()
@@ -45,6 +49,8 @@ class ChatListActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_chat_list)
 
         recycler = findViewById(R.id.chatListRecycler)
@@ -59,16 +65,45 @@ class ChatListActivity : AppCompatActivity() {
         setupDock()
 
         findViewById<ImageButton>(R.id.btnNewChat).setOnClickListener {
-            showNewChatDialog()
+
+            if (
+                ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.READ_CONTACTS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+
+                showNewChatDialog()
+
+            } else {
+
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.READ_CONTACTS),
+                    5001
+                )
+            }
         }
+
+
 
 
 
         adapter = ChatListAdapter(
             onClick = { peer ->
-                val i = Intent(this, ChatActivity::class.java)
-                i.putExtra("peer_identity", peer)
-                startActivity(i)
+
+                val isExistingChat = fullChatList.any {
+                    it.peerIdentity == peer
+                }
+
+                if (isExistingChat) {
+                    // open existing chat
+                    val i = Intent(this, ChatActivity::class.java)
+                    i.putExtra("peer_identity", PhoneUtils.normalizeIdentity(peer))
+                    startActivity(i)
+                } else {
+                    // new contact → check like callactivity
+                    checkUserRegistered(peer)
+                }
             },
             onLongPress = { peer ->
                 confirmDeleteChat(peer)
@@ -78,24 +113,106 @@ class ChatListActivity : AppCompatActivity() {
 
         recycler.adapter = adapter
 
+
+        val etSearch = findViewById<EditText>(R.id.etSearch)
+
+        etSearch.addTextChangedListener { text ->
+
+            val query = text.toString().trim()
+
+            if (query.isEmpty()) {
+                adapter.submitList(fullChatList)
+                return@addTextChangedListener
+            }
+
+            val queryLower = query.lowercase()
+            val queryDigits = digitsOnly(query)
+
+            // ✅ STEP 1: FILTER CHATS
+            val chatResults = fullChatList.filter { item ->
+
+                val name = PhoneUtils.getDisplayName(this, item.peerIdentity)
+
+                val nameMatch = name.contains(query, ignoreCase = true)
+
+                val numberMatch =
+                    queryDigits.isNotEmpty() &&
+                            digitsOnly(item.peerIdentity).contains(queryDigits)
+
+                nameMatch || numberMatch
+            }
+
+            // ✅ STEP 2: FILTER CONTACTS (same logic as CallActivity)
+            val contactResults = fullContactList.filter { contact ->
+
+                val parts = contact.split("|")
+                val name = parts.getOrNull(0) ?: ""
+                val number = parts.getOrNull(1) ?: ""
+
+                val nameMatch = name.contains(query, ignoreCase = true)
+
+                val numberMatch =
+                    queryDigits.isNotEmpty() &&
+                            digitsOnly(number).contains(queryDigits)
+
+                nameMatch || numberMatch
+            }
+
+            // ✅ STEP 3: CONVERT CONTACTS → CHAT ITEMS
+            val existingNumbers = fullChatList.map { it.peerIdentity }.toSet()
+
+            val newContacts = contactResults
+                .map {
+                    val parts = it.split("|")
+
+                    ChatListItem(
+                        peerIdentity = parts[1],
+                        lastMessage = "Start new chat",
+                        unreadCount = 0,
+                        lastTime = 0L
+                    )
+                }
+                .filter { !existingNumbers.contains(it.peerIdentity) }
+
+            // ✅ STEP 4: FINAL LIST (clean like WhatsApp)
+            val finalList = chatResults + newContacts
+
+            adapter.submitList(finalList)
+        }
+
+
         myIdentity = PhoneUtils.normalizeIdentity(
             getSharedPreferences("app_prefs", MODE_PRIVATE)
                 .getString("identity", "")!!
         )
 
         loadChats()
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.READ_CONTACTS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+
+            fullContactList = loadContacts()
+
+        } else {
+
+            fullContactList = emptyList()
+        }
     }
 
+
+    private fun digitsOnly(input: String): String {
+        return input.replace("[^0-9]".toRegex(), "")
+    }
 
     // ================= Dock =================
 
     private fun setupDock() {
         highlightCurrentPage(dockChats)
 
-        dockChats.setOnClickListener {
-            startActivity(Intent(this, ChatListActivity::class.java))
-            finish()
-        }
+
 
 
         dockTranslate.setOnClickListener {
@@ -111,6 +228,68 @@ class ChatListActivity : AppCompatActivity() {
         dockSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
             finish()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == 5001) {
+
+            if (
+                grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+
+                showNewChatDialog()
+
+            } else {
+
+                if (
+                    !shouldShowRequestPermissionRationale(
+                        android.Manifest.permission.READ_CONTACTS
+                    )
+                ) {
+
+                    AlertDialog.Builder(this)
+                        .setTitle("Contacts Permission Required")
+                        .setMessage(
+                            "Please enable Contacts permission in Settings to start a new chat."
+                        )
+                        .setPositiveButton("Open Settings") { _, _ ->
+
+                            val intent = Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                            )
+
+                            intent.data = android.net.Uri.fromParts(
+                                "package",
+                                packageName,
+                                null
+                            )
+
+                            startActivity(intent)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+
+                } else {
+
+                    Toast.makeText(
+                        this,
+                        "Contacts permission is required to start a new chat",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
     }
 
@@ -137,32 +316,44 @@ class ChatListActivity : AppCompatActivity() {
 
         val list = mutableListOf<String>()
 
-        val cursor = contentResolver.query(
-            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(
-                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
-            ),
-            null,
-            null,
-            android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
-        )
-
-        cursor?.use {
-
-            while (it.moveToNext()) {
-
-                val name = it.getString(0)
-                val number = PhoneUtils.normalizeIdentity(
-                    it.getString(1)
-                )
-
-                list.add("$name|$number|contact")
-            }
+        // Permission denied → return empty list
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.READ_CONTACTS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return list
         }
 
-        if (list.isEmpty()) {
-            list.add("No contact found")
+        try {
+
+            val cursor = contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null,
+                null,
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+            )
+
+            cursor?.use {
+
+                while (it.moveToNext()) {
+
+                    val name = it.getString(0)
+                    val number = PhoneUtils.normalizeIdentity(
+                        it.getString(1)
+                    )
+
+                    list.add("$name|$number|contact")
+                }
+            }
+
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
 
         return list
@@ -170,7 +361,7 @@ class ChatListActivity : AppCompatActivity() {
 
 
     private fun showNewChatDialog() {
-
+        var selectedNumber: String? = null
         val dialogView = layoutInflater.inflate(R.layout.dialog_new_chat, null)
 
         val etSearch = dialogView.findViewById<EditText>(R.id.etSearch)
@@ -182,9 +373,17 @@ class ChatListActivity : AppCompatActivity() {
 
         val adapter = ContactsAdapter(
             contactList,
-            onAudioClick = {},
-            onVideoClick = {},
-            onDeleteClick = {}
+            onAudioClick = { },
+            onVideoClick = { },
+            onDeleteClick = {},
+            onItemClick = { number ->
+
+                selectedNumber = PhoneUtils.normalizeIdentity(number)
+
+                // 🔥 DIRECT CHECK WHEN CLICKED
+                checkUserRegistered(selectedNumber!!)
+            },
+            showCallIcons = false
         )
 
         recycler.adapter = adapter
@@ -200,37 +399,116 @@ class ChatListActivity : AppCompatActivity() {
 
             adapter.updateList(filtered)
         }
-
-        AlertDialog.Builder(this)
-            .setTitle("New Chat")
+        val btnStart = dialogView.findViewById<TextView>(R.id.btnStart)
+        val btnCancel = dialogView.findViewById<TextView>(R.id.btnCancel)
+       val dialog= AlertDialog.Builder(this)
             .setView(dialogView)
-            .setPositiveButton("Start") { _, _ ->
 
-                val number = PhoneUtils.normalizeIdentity(
-                    etSearch.text.toString()
-                )
+            .create()
 
-                if (number.isNotEmpty()) {
-                    val i = Intent(this, ChatActivity::class.java)
-                    i.putExtra("peer_identity", number)
-                    startActivity(i)
-                }
+        dialog.show()
+        val window = dialog.window
+        val displayMetrics = resources.displayMetrics
+
+        val height = (displayMetrics.heightPixels * 0.85).toInt() // 85% screen
+
+        window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            height
+        )
+        btnCancel.setOnClickListener {
+            dialog.dismiss()
+        }
+
+        btnStart.setOnClickListener {
+
+            val input = etSearch.text.toString().trim()
+
+            if (input.isEmpty() && selectedNumber == null) {
+                Toast.makeText(this, "Enter name or number", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+
+            if (selectedNumber != null) {
+                checkUserRegistered(selectedNumber!!)
+                dialog.dismiss()
+                return@setOnClickListener
+            }
+
+            val queryLower = input.lowercase()
+            val queryDigits = digitsOnly(input)
+
+            val matched = contactList.firstOrNull { item ->
+                val parts = item.split("|")
+                val name = parts.getOrNull(0)?.lowercase() ?: ""
+                val number = parts.getOrNull(1) ?: ""
+
+                name.contains(queryLower) ||
+                        (queryDigits.isNotEmpty() && digitsOnly(number).contains(queryDigits))
+            }
+
+            if (matched != null) {
+                val number = matched.split("|")[1]
+                checkUserRegistered(PhoneUtils.normalizeIdentity(number))
+                dialog.dismiss()
+            } else {
+                Toast.makeText(this, "Contact not found", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val params = dialog.window?.attributes
+        dialog.window?.attributes = params
+
+// 🔥 THIS WILL NOW WORK
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
 
 
     override fun onResume() {
         super.onResume()
-        loadChats()
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.READ_CONTACTS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            fullContactList = loadContacts()
+        }
+        lifecycleScope.launch {
+            ChatHistorySync.sync(this@ChatListActivity, myIdentity)
+            loadChats()
+
+        }
     }
 
     private fun loadChats() {
         lifecycleScope.launch {
             val chats = DbProvider.db.chatDao().getChatList(myIdentity)
-            adapter.submitList(chats)
+            fullChatList = chats
+            val cleanList = chats.map {
+
+                val cleanText = try {
+
+                    val text = it.lastMessage.trim()
+
+                    if (looksEncrypted(text)) {
+                        try {
+                            CryptoUtils.decrypt(text)
+                        } catch (e: Exception) {
+                            "Unsupported message"
+                        }
+                    } else {
+                        text
+                    }
+
+                } catch (e: Exception) {
+                    "Unsupported message"
+                }
+
+                it.copy(lastMessage = cleanText)
+            }
+
+            adapter.submitList(cleanList)
 
             if (chats.isEmpty()) {
                 Toast.makeText(
@@ -242,6 +520,14 @@ class ChatListActivity : AppCompatActivity() {
         }
     }
 
+    private fun looksEncrypted(text: String): Boolean {
+        return try {
+            val decoded = android.util.Base64.decode(text, android.util.Base64.NO_WRAP)
+            decoded.size > 20
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     private fun confirmDeleteChat(peer: String) {
         AlertDialog.Builder(this)
@@ -255,6 +541,61 @@ class ChatListActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+
+
+    private fun checkUserRegistered(number: String) {
+
+        val from = myIdentity
+
+        val normalized = PhoneUtils.normalizeIdentity(number)
+
+        val json = org.json.JSONObject().apply {
+            put("fromIdentity", from)
+            put("toIdentity", number)
+        }
+
+        val url = "${NetworkConfig.BASE_URL}/call-user"
+
+        val request = okhttp3.Request.Builder()
+            .url(url)
+            .post(
+                json.toString().toRequestBody("application/json".toMediaType())
+            )
+            .build()
+
+        okhttp3.OkHttpClient().newCall(request).enqueue(object : okhttp3.Callback {
+
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                runOnUiThread {
+                    Toast.makeText(this@ChatListActivity, "Network error", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+
+                val body = response.body?.string()
+                val res = org.json.JSONObject(body ?: "{}")
+
+                val status = res.optString("status")
+
+                runOnUiThread {
+
+                    if (status == "not_registered") {
+                        Toast.makeText(
+                            this@ChatListActivity,
+                            "User not on app. Invite them.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        val i = Intent(this@ChatListActivity, ChatActivity::class.java)
+                        i.putExtra("peer_identity", PhoneUtils.normalizeIdentity(number))
+                        startActivity(i)
+                    }
+                }
+            }
+        })
     }
 
     override fun onStart() {

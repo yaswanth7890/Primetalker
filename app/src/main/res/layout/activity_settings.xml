@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.constraintlayout.widget.ConstraintLayout
+    android:fitsSystemWindows="true"
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="#F5F7FB">
 
     <ScrollView
         android:id="@+id/scrollRoot"
@@ -32,6 +34,15 @@
                 android:layout_marginBottom="16dp"/>
 
             <!-- Profile Section -->
+            <ImageView
+                android:id="@+id/btnEditProfileTop"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_gravity="end"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="4dp"
+                android:src="@drawable/ic_edit" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -39,13 +50,19 @@
                 android:gravity="center_horizontal"
                 android:layout_marginBottom="16dp">
 
-                <ImageView
-                    android:id="@+id/imgProfile"
-                    android:layout_width="110dp"
-                    android:layout_height="110dp"
-                    android:background="@drawable/circle_background"
-                    android:contentDescription="Profile"
-                    android:scaleType="centerCrop"/>
+                <FrameLayout
+                    android:layout_width="100dp"
+                    android:layout_height="100dp">
+
+                    <ImageView
+                        android:id="@+id/imgProfile"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:padding="4dp"
+                        android:src="@drawable/ic_user_placeholder"
+                        android:scaleType="centerCrop" />
+
+                </FrameLayout>
 
                 <TextView
                     android:id="@+id/tvName"
@@ -61,7 +78,6 @@
                     android:id="@+id/tvEmail"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="john.doe@example.com"
                     android:textColor="#64748B"
                     android:textSize="14sp"/>
             </LinearLayout>
@@ -72,8 +88,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="4dp">
+                app:cardCornerRadius="20dp"
+                app:cardElevation="8dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -94,7 +110,7 @@
                         android:id="@+id/tvBalance"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Current Balance: ₹250"
+                        android:text="Current Balance:           No credits"
                         android:textColor="#6366F1"
                         android:textSize="14sp"
                         android:layout_marginTop="6dp"/>
@@ -142,17 +158,23 @@
                             android:textSize="15sp"
                             android:textColor="#0F172A"/>
 
-                        <EditText
-                            android:id="@+id/edtProfileName"
+                        <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:hint="Enter your name"
-                            android:textColor="#0F172A"
-                            android:textSize="18sp"
-                            android:textStyle="bold"
-                            android:background="@android:color/transparent"
-                            android:singleLine="true"
-                            android:gravity="center"/>
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical">
+
+                            <EditText
+                                android:id="@+id/edtProfileName"
+                                android:layout_width="120dp"
+                                android:layout_height="wrap_content"
+                                android:enabled="false"
+                                android:background="@android:color/transparent"
+                                android:textSize="18sp"
+                                android:textStyle="bold"/>
+
+
+                        </LinearLayout>
                     </LinearLayout>
 
                     <View
@@ -180,9 +202,10 @@
                             android:id="@+id/valuePhone"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="+91 9876543210"
+                            android:text=""
                             android:textSize="15sp"
                             android:textColor="#64748B"/>
+
                     </LinearLayout>
 
                     <View
@@ -258,96 +281,40 @@
 
 
             <!-- Preferences Card -->
-            <TextView
-                android:id="@+id/tvPrefHeader"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Preferences"
-                android:textSize="16sp"
-                android:textStyle="bold"
-                android:textColor="#64748B"
-                android:layout_marginBottom="8dp"/>
 
-            <androidx.cardview.widget.CardView
-                android:id="@+id/cardPrefs"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:cardCornerRadius="8dp"
-                app:cardElevation="2dp"
-                android:layout_marginBottom="16dp">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="12dp">
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:paddingVertical="8dp">
-
-                        <TextView
-                            android:id="@+id/labelNotifications"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="Enable Notifications"
-                            android:textSize="15sp"
-                            android:textColor="#0F172A"/>
-
-                        <Switch
-                            android:id="@+id/switchNotifications"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"/>
-                    </LinearLayout>
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:background="#E6EAF0"/>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:paddingVertical="8dp">
-
-                        <TextView
-                            android:id="@+id/labelDarkMode"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="Dark Mode"
-                            android:textSize="15sp"
-                            android:textColor="#0F172A"/>
-
-                        <Switch
-                            android:id="@+id/switchDarkMode"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"/>
-                    </LinearLayout>
-                </LinearLayout>
-            </androidx.cardview.widget.CardView>
 
             <!-- Logout -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
+                android:orientation="vertical"
                 android:layout_marginTop="16dp"
                 android:layout_marginBottom="32dp">
 
                 <Button
+                    android:id="@+id/btnDeleteAccount"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:text="Delete Account"
+                    android:textColor="#FFFFFF"
+                    android:layout_marginBottom="12dp"
+                    android:backgroundTint="#DC2626"/>
+
+                <!-- LOGOUT -->
+                <Button
                     android:id="@+id/btnLogout"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
                     android:text="Logout"
-                    android:textColor="#F87171"
-                    android:background="@android:color/transparent"/>
+                    android:textColor="#FFFFFF"
+                    android:layout_marginBottom="12dp"
+                    android:backgroundTint="#DC2626"/>
+
+
+
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

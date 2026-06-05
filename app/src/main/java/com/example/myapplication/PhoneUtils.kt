@@ -3,6 +3,9 @@ package com.example.myapplication
 import android.content.Context
 import android.provider.ContactsContract
 import com.google.i18n.phonenumbers.PhoneNumberUtil
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 
 object PhoneUtils {
 
@@ -23,6 +26,41 @@ object PhoneUtils {
         return digits
     }
 
+    fun sanitizePhoneNumber(raw: String?): String {
+
+        if (raw.isNullOrBlank()) return ""
+
+        val digits = raw
+            .replace("client:", "")
+            .replace("[^0-9]".toRegex(), "")
+
+        // 🔥 NEW FIX FOR OLD OPPO DUPLICATE IDs
+        if (digits.length >= 20) {
+
+            val first10 = digits.takeLast(10)
+
+            return "+91$first10"
+        }
+
+        return when {
+
+            // already with country code
+            digits.length == 12 &&
+                    digits.startsWith("91") -> {
+                "+$digits"
+            }
+
+            // local indian number
+            digits.length == 10 -> {
+                "+91$digits"
+            }
+
+            else -> {
+                "+$digits"
+            }
+        }
+    }
+
     fun formatInternational(number: String): String {
         return try {
             val util = PhoneNumberUtil.getInstance()
@@ -35,33 +73,54 @@ object PhoneUtils {
 
     fun getContactName(context: Context, number: String): String? {
 
-        val digits = digitsOnly(number)
-
-        val cursor = context.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
-            ),
-            null,
-            null,
-            null
-        )
-
-        cursor?.use {
-
-            while (it.moveToNext()) {
-
-                val name = it.getString(0)
-                val contactNumber = digitsOnly(it.getString(1))
-
-                if (contactNumber.endsWith(digits) || digits.endsWith(contactNumber)) {
-                    return name
-                }
-            }
+        // ✅ Permission denied → don't crash
+        if (
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.READ_CONTACTS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
         }
 
-        return null
+        val digits = digitsOnly(number)
+
+        return try {
+
+            val cursor = context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null,
+                null,
+                null
+            )
+
+            cursor?.use {
+
+                while (it.moveToNext()) {
+
+                    val name = it.getString(0)
+                    val contactNumber = digitsOnly(it.getString(1))
+
+                    if (
+                        contactNumber.endsWith(digits) ||
+                        digits.endsWith(contactNumber)
+                    ) {
+                        return name
+                    }
+                }
+            }
+
+            null
+
+        } catch (e: Exception) {
+
+            e.printStackTrace()
+            null
+        }
     }
 
     fun getDisplayName(context: Context, number: String): String {

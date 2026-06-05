@@ -1,5 +1,5 @@
 package com.example.myapplication
-
+import com.primetalker.app.R
 import android.app.*
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -112,26 +112,6 @@ class CallNotificationService : Service() {
         createChannels()
         actionHandled = false
         Log.d(TAG, "Service created")
-        val channelId = "call_notifications"
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "Call Notifications",
-                NotificationManager.IMPORTANCE_HIGH
-            )
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
-        }
-
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Call Service")
-            .setContentText("Running")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
-
-        startForeground(1001, notification)
         ContextCompat.registerReceiver(
             this,
             stopReceiver,
@@ -169,11 +149,7 @@ class CallNotificationService : Service() {
             return START_NOT_STICKY
         }
 
-        if (action == ACTION_STORE_INVITE) {
-            backupInvite = intent?.getParcelableExtra("invite")
-            Log.d(TAG, "Invite stored inside service backup")
-            return START_NOT_STICKY
-        }
+
 
         when (action) {
             "START_ONGOING" -> {
@@ -266,6 +242,7 @@ class CallNotificationService : Service() {
     // ---------- Start foreground + timer for ongoing call ----------
     private fun startForegroundAndTimer(caller: String, isVideo: Boolean) {
         currentCaller = caller
+        CallStateManager.caller = caller
         currentIsVideo = isVideo
 
 
@@ -346,6 +323,7 @@ class CallNotificationService : Service() {
         Log.d("SPEAKER_DEBUG", "CallHolder.isSpeakerOn = ${CallHolder.isSpeakerOn}")
         val speakerState = CallHolder.isSpeakerOn
         // Actions
+
         val muteIntent = PendingIntent.getService(
             this, 200,
             Intent(this, CallNotificationService::class.java).apply { action = ACTION_TOGGLE_MUTE },
@@ -374,28 +352,43 @@ class CallNotificationService : Service() {
                 putExtra("call_mode", if (isVideo) CallMode.APP_VIDEO.name else CallMode.PSTN_AUDIO.name)
                 putExtra("display_name", caller)
                 putExtra("start_timer_now", false)
+                putExtra("isVideo", true)
 
             },
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_IMMUTABLE else 0)
         )
 
         val icon = BitmapFactory.decodeResource(resources, R.drawable.call_img)
-        val cleanNumber = caller
-            .replace("client:", "")
-            .replace("[^0-9]".toRegex(), "")
+        val cleanNumber =
+            PhoneUtils.sanitizePhoneNumber(caller)
 
-        val contactName = PhoneUtils.getContactName(this, cleanNumber)
+        Log.d("NOTIF_DEBUG", "caller=$caller")
+        Log.d("NOTIF_DEBUG", "clean=$cleanNumber")
+
+        val formattedNumber =
+            PhoneUtils.formatInternational(cleanNumber)
+
+        val contactName =
+            PhoneUtils.getContactName(this, cleanNumber)
+
+        val isRealContact =
+            !contactName.isNullOrBlank() &&
+                    !contactName.matches(Regex("[+0-9\\s-]+"))
 
         val displayName =
-            if (contactName != null)
-                "$contactName\n${PhoneUtils.formatInternational(cleanNumber)}"
-            else
-                PhoneUtils.formatInternational(cleanNumber)
+            if (isRealContact) {
+
+                contactName
+
+            } else {
+
+                formattedNumber
+            }
         return NotificationCompat.Builder(this, CHANNEL_ACTIVE)
             .setSmallIcon(if (isVideo) R.drawable.ic_video_camera else R.drawable.call_img)
             .setLargeIcon(icon)
-            .setContentTitle(displayName)
-            .setContentText("$title • $timeFmt")
+            .setContentTitle("Ongoing Call")
+            .setContentText(displayName)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -506,29 +499,40 @@ class CallNotificationService : Service() {
 
         try {
 
-            // 🔥 END CALL EVERYWHERE
-            CallStateManager.endCall(applicationContext)
+            // 🔥 PREVENT DOUBLE END
+            if (CallStateManager.isCallEnded) return
 
+            // 🔥 FIRST notify backend
+            notifyBackendEndCall()
 
+            // 🔥 WAIT so server sends FCM first
+            Handler(Looper.getMainLooper()).postDelayed({
+
+                try {
+
+                    // 🔥 NOW disconnect locally
+                    CallStateManager.endCall(applicationContext)
+
+                } catch (e: Exception) {
+
+                    Log.e(TAG, "Local end failed: ${e.message}")
+                }
+
+                stopSelfAndCancel()
+
+            }, 1200) // IMPORTANT
 
         } catch (e: Exception) {
+
             Log.e(TAG, "endCallFromNotif error: ${e.message}")
-        } finally {
+
             stopSelfAndCancel()
         }
     }
 
     // ---------- Handle Accept (from notification action) ----------
     private fun handleAccept() {
-        startForeground(
-            2002,
-            NotificationCompat.Builder(this, "call_notifications")
-                .setContentTitle("Connecting call")
-                .setContentText("Opening call screen...")
-                .setSmallIcon(R.drawable.call_img)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .build()
-        )
+
         if (CallHolder.isOutgoing) {
             Log.d(TAG, "Cross-call notification ignored")
             stopSelfAndCancel()
@@ -560,58 +564,33 @@ class CallNotificationService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
 
-            val invite = IncomingCallHolder.invite ?: backupInvite
-
-            if (invite == null) {
-                Log.e(TAG, "No CallInvite available")
-                stopSelfAndCancel()
-                return
-            }
-
-
-
             if (currentIsVideo) {
 
-                Log.d(TAG, "🎥 Accepting VIDEO call from notification")
+                Log.d(TAG, "🎥 Opening IncomingCallActivity from notification")
 
-                // 🔥 STOP RING FIRST
-                try {
-                    stopService(Intent(this, IncomingCallService::class.java))
-                } catch (_: Exception) {}
+                val intent = Intent(this, IncomingCallActivity::class.java).apply {
 
-                try {
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
-                } catch (_: Exception) {}
-
-                // 🔥 IMPORTANT: UPDATE STATE MANAGER
-                CallStateManager.isVideoCall = true
-                CallStateManager.state = CallStateManager.State.VIDEO_CONNECTED
-                CallStateManager.caller = currentCaller
-                CallStateManager.videoRoom = videoRoom
-                CallStateManager.videoToken = videoToken
-
-                // 🔥 OPEN CALL SCREEN (THIS WILL HANDLE CONNECT)
-                val intent = Intent(this, CallScreenActivity::class.java).apply {
                     addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                                 Intent.FLAG_ACTIVITY_SINGLE_TOP
                     )
 
-                    putExtra("call_mode", CallMode.APP_VIDEO.name)
-                    putExtra("display_name", currentCaller)
-                    putExtra("room_name", videoRoom)
-                    putExtra("access_token", videoToken)
-                    putExtra("start_timer_now", true)
+                    putExtra("incoming_type", "VIDEO")
+
+                    putExtra("from", currentCaller)
+
+                    putExtra("room", videoRoom)
+
+                    putExtra("opened_from_notification", true)
                 }
-                intent.putExtra("opened_from_notification", true)
+
                 startActivity(intent)
 
                 stopSelf()
+
                 return
             }
-
 // 2️⃣ THEN ACCEPT CALL
             CallStateManager.acceptCall(applicationContext)
 
@@ -641,23 +620,22 @@ class CallNotificationService : Service() {
     private fun handleReject() {
         if (actionHandled) return
         actionHandled = true
-        if (CallStateManager.isVideoCall){
+        if (currentIsVideo) {
 
-            Log.d(TAG, "Video call rejected from notification")
+            Log.d(TAG, "🎥 Video call rejected from notification")
 
-            val openIntent = Intent(this, IncomingCallActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP
-                )
+            try {
+                stopService(Intent(this, IncomingCallService::class.java))
+            } catch (_: Exception) {}
 
-                putExtra("incoming_type", "VIDEO")
-                putExtra("from", currentCaller)
-            }
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID)
+            } catch (_: Exception) {}
 
-            startActivity(openIntent)
+            notifyBackendEndCall()
 
-            stopSelf()
+            stopSelfAndCancel()
             return
         }
         val closeIntent = Intent("ACTION_CLOSE_INCOMING_UI")
@@ -751,7 +729,7 @@ class CallNotificationService : Service() {
                 .toRequestBody("application/json".toMediaType())
 
             val req = Request.Builder()
-                .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/end-call")
+                .url("${NetworkConfig.BASE_URL}/end-call")
                 .post(body)
                 .build()
 

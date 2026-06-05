@@ -1,6 +1,8 @@
 
 package com.example.myapplication
+import com.primetalker.app.R
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
@@ -28,13 +30,17 @@ import kotlinx.coroutines.launch
 import com.example.myapplication.db.DbProvider
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.util.UUID
 import androidx.work.*
+import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
+import androidx.core.view.WindowCompat
 
 
 class ChatActivity : AppCompatActivity() {
@@ -43,6 +49,7 @@ class ChatActivity : AppCompatActivity() {
     companion object {
         const val ACTION_CHAT_MESSAGE = "ACTION_CHAT_MESSAGE"
     }
+
 
     // Chat UI
     private lateinit var chatContainer: LinearLayout
@@ -149,6 +156,8 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_chat)
 
         // -------- Bind Views --------
@@ -166,6 +175,22 @@ class ChatActivity : AppCompatActivity() {
         }
 
         findViewById<ImageButton>(R.id.btnMic).setOnClickListener {
+
+            if (
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                    6001
+                )
+
+                return@setOnClickListener
+            }
+
             if (!isListening) {
                 startChatSTT()
             } else {
@@ -225,6 +250,59 @@ class ChatActivity : AppCompatActivity() {
         }
 
         loadStoredMessages()
+        lifecycleScope.launch {
+
+            val dao = DbProvider.db.chatDao()
+
+            // 1️⃣ Get all unread messages from this peer
+            val unreadMessages = dao.getConversation(myIdentity, receiverIdentity!!)
+                .filter { it.fromIdentity != myIdentity && it.status != "READ" }
+
+            // 2️⃣ Mark locally as READ
+            dao.markChatRead(myIdentity, receiverIdentity!!)
+
+            // 3️⃣ Notify backend for EACH message
+            unreadMessages.forEach {
+
+                try {
+
+                    val json = JSONObject().apply {
+                        put("messageId", it.messageId)
+                    }
+
+                    val body = json.toString()
+                        .toRequestBody("application/json".toMediaType())
+
+                    val req = Request.Builder()
+                        .url("${NetworkConfig.BASE_URL}/chat/read")
+                        .post(body)
+                        .build()
+
+                    OkHttpClient().newCall(req).execute()
+
+                } catch (e: Exception) {
+                    // ignore → worker will retry if needed
+                }
+            }
+        }
+        if (isInternetAvailable()) {
+            forceRetryPendingMessages()
+        }
+
+        lifecycleScope.launch {
+            ChatHistorySync.sync(this@ChatActivity, myIdentity)
+        }
+
+        lifecycleScope.launch {
+
+            val dao = DbProvider.db.chatDao()
+            val messages = dao.getConversation(myIdentity, receiverIdentity!!)
+
+            messages.forEach {
+
+
+            }
+        }
 
 
 
@@ -340,14 +418,9 @@ class ChatActivity : AppCompatActivity() {
 
             }
         }
-        lifecycleScope.launch {
-            retryPendingMessages()
-        }
 
-        lifecycleScope.launch {
-            DbProvider.db.chatDao()
-                .markChatRead(myIdentity, receiverIdentity!!)
-        }
+
+
 
         val btnTts = findViewById<ImageButton>(R.id.btnTtsToggle)
 
@@ -363,6 +436,83 @@ class ChatActivity : AppCompatActivity() {
         }
 
 
+    }
+
+    private fun looksEncrypted(text: String): Boolean {
+        return try {
+            val decoded = android.util.Base64.decode(text, android.util.Base64.NO_WRAP)
+            decoded.size > 20
+        } catch (e: Exception) {
+            false
+        }
+    }
+    override fun onResume() {
+        super.onResume()
+        if (isInternetAvailable()) {
+            forceRetryPendingMessages()
+        }
+
+        val peer = intent.getStringExtra("peer_identity") ?: return
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        // ✅ remove this chat notification
+        nm.cancel(peer.hashCode())
+
+        // ✅ clear stored messages
+        MyFirebaseMessagingService.clearChatNotifications(peer)
+
+
+    }
+
+    private fun forceRetryPendingMessages() {
+        if (!isInternetAvailable()) return
+        lifecycleScope.launch {
+
+            val dao = DbProvider.db.chatDao()
+            val pending = dao.getPendingMessages()
+
+            pending.forEach {
+
+                try {
+                    val success = try {
+                        ChatNetwork.send(it.messageId,
+                            it.fromIdentity,
+                            it.peerIdentity,
+                            it.originalText)
+                        true
+                    } catch (e: Exception) {
+                        false
+                    }
+
+                    if (success) {
+                        dao.markMessageSent(it.messageId)
+                    }
+
+                    runOnUiThread {
+                        receivedMessages.find { m -> m.messageId == it.messageId }?.let { msg ->
+                            updateMessageStatus(msg, "SENT")
+                        }
+                    }
+
+                } catch (e: Exception) {
+                    // keep pending
+                }
+            }
+        }
+    }
+    private fun triggerImmediateRetry() {
+
+        val workRequest =
+            OneTimeWorkRequestBuilder<PendingMessageWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+
+        WorkManager.getInstance(this).enqueue(workRequest)
     }
 
     private fun schedulePendingRetry() {
@@ -402,26 +552,15 @@ class ChatActivity : AppCompatActivity() {
 
 
 
-    private suspend fun retryPendingMessages() {
-
-        val pending = DbProvider.db.chatDao().getPendingMessages()
-
-        pending.forEach {
-
-            try {
-
-                sendToBackend(it.messageId, it.originalText)
-
-                DbProvider.db.chatDao()
-                    .markMessageSent(it.messageId)
-
-            } catch (e: Exception) {
-            }
-        }
-    }
-
     private fun startChatSTT() {
-
+        if (
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.RECORD_AUDIO
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         tvMicLang.visibility = View.VISIBLE
         tvMicLang.alpha = 0f
         tvMicLang.scaleX = 0.8f
@@ -592,24 +731,57 @@ class ChatActivity : AppCompatActivity() {
         val me = myIdentity
         val peer = receiverIdentity ?: return
 
+
         lifecycleScope.launch {
             val msgs = DbProvider.db.chatDao()
                 .getConversation(me, peer)
 
             msgs.forEach { entity ->
 
+                val cleanText = try {
+
+                    val text = entity.originalText.trim()
+
+                    if (looksEncrypted(text)) {
+                        try {
+                            CryptoUtils.decrypt(text)
+                        } catch (e: Exception) {
+                            "Unsupported message"
+                        }
+                    } else {
+                        text
+                    }
+
+                } catch (e: Exception) {
+                    "Unsupported message"
+                }
                 val msg = if (entity.fromIdentity == me) {
-                    createSenderMessage(entity.messageId, entity.originalText)
+                    createSenderMessage(entity.messageId, cleanText)
                 } else {
-                    createReceiverMessage(entity.messageId, entity.fromIdentity, entity.originalText)
+                    createReceiverMessage(entity.messageId, entity.fromIdentity, cleanText)
                 }
 
                 msg.dbId = entity.id
                 receivedMessages.add(msg)
-                updateMessageStatus(msg, entity.status)
+                val safeStatus = when (entity.status) {
+                    "PENDING", "FAILED", "SENT", "DELIVERED", "READ" -> entity.status
+                    else -> "PENDING"
+                }
+
+                if (entity.fromIdentity == myIdentity) {
+
+                    updateMessageStatus(msg, entity.status)
+
+
+                } else {
+
+                    updateMessageStatus(msg, entity.status)
+                }
+
+
                 // Detect language
                 LanguageIdentification.getClient()
-                    .identifyLanguage(entity.originalText)
+                    .identifyLanguage(cleanText)
                     .addOnSuccessListener { lang ->
                         msg.originalLang =
                             if (lang == "und" || lang.isBlank()) "en" else lang
@@ -619,10 +791,19 @@ class ChatActivity : AppCompatActivity() {
                     }
             }
         }
+        // 🔥 CRITICAL FIX: retry all pending messages after reopening
+        lifecycleScope.launch {
+            schedulePendingRetry()
+        }
     }
 
 
-
+    private fun isInternetAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
     private fun detectOriginalLanguage(msg: ChatMessage) {
         LanguageIdentification.getClient()
@@ -781,6 +962,7 @@ class ChatActivity : AppCompatActivity() {
 
 
     private fun sendToBackend(messageId: String, original: String){
+
         val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         val from = prefs.getString("identity", "") ?: return
         val to = receiverIdentity ?: return
@@ -796,30 +978,46 @@ class ChatActivity : AppCompatActivity() {
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/send")
+            .url("${NetworkConfig.BASE_URL}/chat/send")
             .post(body)
             .build()
 
         OkHttpClient().newCall(req).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {}
+
+            override fun onFailure(call: Call, e: IOException) {
+                // ❌ DO NOTHING → stays PENDING
+            }
+
             override fun onResponse(call: Call, response: Response) {
 
-                if (response.isSuccessful) {
-                    runOnUiThread {
+                val bodyStr = response.body?.string() ?: "{}"
+                val json = JSONObject(bodyStr)
 
+                val delivered = json.optBoolean("delivered", false)
+
+                if (response.isSuccessful && delivered) {
+
+                    runOnUiThread {
                         receivedMessages.find { it.messageId == messageId }?.let {
                             updateMessageStatus(it, "SENT")
                         }
                     }
-                    CoroutineScope(Dispatchers.IO).launch {
 
-                        DbProvider.db.chatDao()
-                            .markMessageSent(messageId)
+                    CoroutineScope(Dispatchers.IO).launch {
+                        DbProvider.db.chatDao().markMessageSent(messageId)
                     }
+
+                } else {
+                    // ❌ DO NOTHING → remains PENDING
+                }
+                if (!response.isSuccessful || !delivered) {
+                    return
                 }
             }
         })
     }
+
+
 
 
 
@@ -833,6 +1031,19 @@ class ChatActivity : AppCompatActivity() {
 
             if (original.isEmpty()) return
 
+            val cleanOriginal = try {
+
+                if (looksEncrypted(original)) {
+                    CryptoUtils.decrypt(original)
+                } else {
+                    original
+                }
+
+            } catch (e: Exception) {
+
+                "Unsupported message"
+            }
+
             val fromNorm = PhoneUtils.normalizeIdentity(from)
             if (fromNorm == myIdentity) return
 
@@ -843,7 +1054,12 @@ class ChatActivity : AppCompatActivity() {
                 return
             }
 
-            val msg = createReceiverMessage(messageId, from, original)
+            val msg =
+                createReceiverMessage(
+                    messageId,
+                    from,
+                    cleanOriginal
+                )
             receivedMessages.add(msg)
             detectOriginalLanguage(msg)
 
@@ -852,7 +1068,7 @@ class ChatActivity : AppCompatActivity() {
 
 
             // English (store once)
-            translate(original, "en") { translated ->
+            translate(cleanOriginal, "en") { translated ->
                 msg.englishText = translated
                 msg.englishView.text = translated
                 applyReceiverVisibility()
@@ -871,7 +1087,7 @@ class ChatActivity : AppCompatActivity() {
 
 
             if (selectedLang != "en") {
-                translate(original, selectedLang) { translated ->
+                translate(cleanOriginal, selectedLang) { translated ->
                     msg.targetTranslations[selectedLang] = translated
                     msg.targetView?.text = translated
                     applyReceiverVisibility()
@@ -910,14 +1126,10 @@ class ChatActivity : AppCompatActivity() {
     private val readReceiver = object : BroadcastReceiver() {
 
         override fun onReceive(context: Context?, intent: Intent?) {
-
-            val messageId = intent?.getStringExtra("messageId") ?: return
-
-            if (messageId == "ALL") {
-
+                val messageId = intent?.getStringExtra("messageId") ?: return
                 receivedMessages.forEach {
 
-                    if (it.from == myIdentity) {
+                    if (it.messageId == messageId && it.from == myIdentity) {
 
                         updateMessageStatus(it, "READ")
 
@@ -927,12 +1139,6 @@ class ChatActivity : AppCompatActivity() {
                     }
                 }
 
-            } else {
-
-                receivedMessages.find { it.messageId == messageId }?.let {
-                    updateMessageStatus(it, "READ")
-                }
-            }
         }
     }
 
@@ -949,7 +1155,7 @@ class ChatActivity : AppCompatActivity() {
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/tts")
+            .url("${NetworkConfig.BASE_URL}/chat/tts")
             .post(body)
             .build()
 
@@ -1004,37 +1210,60 @@ class ChatActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
 
-            DbProvider.db.chatDao()
-                .markChatRead(myIdentity, receiverIdentity!!)
-            notifyReadToServer()
+            val dao = DbProvider.db.chatDao()
+            val messages = dao.getConversation(myIdentity, receiverIdentity!!)
 
-            val intent = Intent("ACTION_MESSAGE_READ").apply {
-                putExtra("messageId", "ALL")
-                `package` = packageName
+            messages.forEach {
+
+                if (it.fromIdentity != myIdentity && !it.readSynced) {
+
+                    // 1. mark locally
+                    dao.markRead(it.messageId)
+
+                    // 2. mark unsynced
+                    // (already false by default)
+
+                    // 3. send to server
+                    notifyMessageReadToServer(it.messageId)
+                    // 🔥 ADD THIS LINE
+                    sendBroadcast(Intent("ACTION_MESSAGE_READ").apply {
+                        putExtra("messageId", it.messageId)
+                    })
+                }
             }
-
-            sendBroadcast(intent)
         }
     }
 
-    private fun notifyReadToServer() {
+    private fun notifyMessageReadToServer(messageId: String) {
 
         val json = JSONObject().apply {
+            put("messageId", messageId)
             put("reader", myIdentity)
-            put("peer", receiverIdentity)
         }
 
         val body = json.toString()
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/read")
+            .url("${NetworkConfig.BASE_URL}/chat/read")
             .post(body)
             .build()
 
-        OkHttpClient().newCall(req).enqueue(object: Callback {
-            override fun onFailure(call: Call, e: IOException) {}
-            override fun onResponse(call: Call, response: Response) {}
+        OkHttpClient().newCall(req).enqueue(object : Callback {
+
+            override fun onFailure(call: Call, e: IOException) {
+                // ❌ DO NOTHING → will retry later
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+
+                if (response.isSuccessful) {
+
+                    CoroutineScope(Dispatchers.IO).launch {
+                        DbProvider.db.chatDao().markReadSynced(messageId)
+                    }
+                }
+            }
         })
     }
 
@@ -1231,7 +1460,7 @@ class ChatActivity : AppCompatActivity() {
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/translate")
+            .url("${NetworkConfig.BASE_URL}/chat/translate")
             .post(body)
             .build()
 
@@ -1242,12 +1471,27 @@ class ChatActivity : AppCompatActivity() {
 
             override fun onResponse(call: Call, response: Response) {
                 val result = response.body?.string()
-                val encrypted =
-                    JSONObject(result ?: "{}").optString("translated", text)
 
-                val translated = CryptoUtils.decrypt(encrypted)
+                val translatedRaw =
+                    JSONObject(result ?: "{}")
+                        .optString("translated", text)
 
-                runOnUiThread { onResult(translated) }
+                val translated = try {
+
+                    if (looksEncrypted(translatedRaw)) {
+                        CryptoUtils.decrypt(translatedRaw)
+                    } else {
+                        translatedRaw
+                    }
+
+                } catch (e: Exception) {
+
+                    "Translation unavailable"
+                }
+
+                runOnUiThread {
+                    onResult(translated)
+                }
             }
         })
     }
@@ -1267,7 +1511,7 @@ class ChatActivity : AppCompatActivity() {
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/delete")
+            .url("${NetworkConfig.BASE_URL}/chat/delete")
             .post(body)
             .build()
 
@@ -1294,6 +1538,38 @@ class ChatActivity : AppCompatActivity() {
         unregisterReceiver(chatReceiver)
         unregisterReceiver(deliveredReceiver)
         unregisterReceiver(readReceiver)
+    }
+
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == 6001) {
+
+            if (
+                grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+
+                startChatSTT()
+
+            } else {
+
+                Toast.makeText(
+                    this,
+                    "Microphone permission is required for voice input",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     override fun onDestroy() {

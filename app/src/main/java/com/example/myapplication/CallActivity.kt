@@ -1,6 +1,7 @@
 package com.example.myapplication
-
+import com.primetalker.app.R
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -12,7 +13,6 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.twilio.voice.Call as VoiceCall
 import com.twilio.voice.CallException
 import com.twilio.voice.ConnectOptions
@@ -28,6 +28,11 @@ import org.json.JSONObject
 import java.io.IOException
 import android.util.Log
 import android.view.MotionEvent
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.os.Handler
+import android.os.Looper
+import androidx.core.view.WindowCompat
 
 
 data class ContactItem(
@@ -41,24 +46,71 @@ class CallActivity : AppCompatActivity() {
 
     private var isCalling = false
     private lateinit var searchBar: EditText
-    private lateinit var btnAudioCall: Button
-    private lateinit var btnVideoCall: Button
+    private lateinit var btnAudioCall: ImageButton
+    private lateinit var btnVideoCall: ImageButton
     private lateinit var btnPickContact: ImageView
     private lateinit var btnDeleteNumber: ImageView
     private lateinit var dialerPanel: LinearLayout
-    private lateinit var fabDialer: FloatingActionButton
+    private lateinit var fabDialer: ImageView
     private lateinit var dockChats: LinearLayout
     private lateinit var dockTranslate: LinearLayout
     private lateinit var dockCalls: LinearLayout
     private lateinit var dockSettings: LinearLayout
+    private var searchPermissionToastShown = false
+    private var callTimeoutHandler: Handler? = null
+    private fun startOutgoingTimeout() {
 
+        callTimeoutHandler?.removeCallbacksAndMessages(null)
+
+        callTimeoutHandler = Handler(Looper.getMainLooper())
+        Handler(Looper.getMainLooper()).postDelayed({
+
+
+
+            val call = CallStateManager.currentCall
+
+            val isAudioConnected = call?.state == VoiceCall.State.CONNECTED
+            val isVideoConnected = CallStateManager.state == CallStateManager.State.VIDEO_CONNECTED
+
+            if (!(isAudioConnected || isVideoConnected)
+                && !CallStateManager.isCallEnded) {
+
+                CallStateManager.endCall(this@CallActivity)
+                notifyBackendEndCallSafely()
+
+                val i = Intent("ACTION_FORCE_END_CALL").apply {
+                    putExtra("reason", "timeout")
+                    `package` = packageName
+                }
+                sendBroadcast(i)
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@CallActivity,
+                        "No response from user",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
+                    finish()
+                }
+            }
+
+        }, 30000)
+
+    }
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
     private val REQUEST_CONTACT = 100
     private lateinit var recyclerAdapter: ContactsAdapter
     private val contactsList = mutableListOf<ContactItem>()
     private val countryCodes = listOf("+1", "+91", "+44", "+81", "+61", "+49")
 
-    // TODO: set your backend base URL & current user id
-    private val BACKEND_BASE_URL = "https://nodical-earlie-unyieldingly.ngrok-free.dev"
+
+
     private val prefs by lazy { getSharedPreferences("app_prefs", MODE_PRIVATE) }
     private val CURRENT_USER_ID: String
         get() = prefs.getString("identity", "") ?: ""
@@ -66,6 +118,20 @@ class CallActivity : AppCompatActivity() {
     private val AUDIO_PERMISSION_CODE = 991
 
     private val CONTACT_PERMISSION_CODE = 992
+    private val CAMERA_PERMISSION_CODE = 993
+
+    private fun hasCameraPermission(): Boolean {
+        return checkSelfPermission(
+            android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestCameraPermission() {
+        requestPermissions(
+            arrayOf(android.Manifest.permission.CAMERA),
+            CAMERA_PERMISSION_CODE
+        )
+    }
     private var isSearching = false
     private fun hasAudioPermission(): Boolean {
         return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -138,7 +204,13 @@ class CallActivity : AppCompatActivity() {
             Log.d("CallActivity", "✅ Caller connected")
 
             CallStateManager.setOutgoing(call)
+            CallStateManager.caller =
+                normalizePhoneWithCountry(
+                    edtPhoneNumber.text.toString()
+                )
+            CallStateManager.state = CallStateManager.State.CONNECTED
 
+            callTimeoutHandler?.removeCallbacksAndMessages(null)
             val serviceIntent = Intent(this@CallActivity, CallNotificationService::class.java).apply {
                 action = "START_ONGOING"
                 putExtra("caller", CallHolder.callerDisplayName ?: "Unknown")
@@ -150,17 +222,28 @@ class CallActivity : AppCompatActivity() {
             } else {
                 startService(serviceIntent)
             }
+            callTimeoutHandler?.removeCallbacksAndMessages(null)
+
+
+
         }
 
         override fun onDisconnected(call: VoiceCall, error: CallException?) {
+
             isCalling = false
-            Log.d("CallActivity", "📴 Caller disconnected: ${error?.message}")
-            CallStateManager.endCall(this@CallActivity)
+
+            Log.d("CallActivity", "📴 Caller disconnected")
+
+            callTimeoutHandler?.removeCallbacksAndMessages(null)
+
+            runOnUiThread {
+                finish()
+            }
         }
 
         override fun onConnectFailure(call: VoiceCall, error: CallException) {
             isCalling = false
-
+            callTimeoutHandler?.removeCallbacksAndMessages(null)
             Log.e("CallActivity", "❌ Call failed: ${error.message}")
             CallStateManager.endCall(this@CallActivity)
             runOnUiThread {
@@ -170,10 +253,20 @@ class CallActivity : AppCompatActivity() {
 
         override fun onReconnecting(call: VoiceCall, error: CallException) {
             Log.w("CallActivity", "🔄 Reconnecting")
+
+            val i = Intent("ACTION_CALL_RECONNECTING").apply {
+                `package` = packageName
+            }
+            sendBroadcast(i)
         }
 
         override fun onReconnected(call: VoiceCall) {
             Log.d("CallActivity", "🔁 Reconnected")
+
+            val i = Intent("ACTION_CALL_RESTORED").apply {
+                `package` = packageName
+            }
+            sendBroadcast(i)
         }
     }
 
@@ -181,12 +274,10 @@ class CallActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
 
         super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_call)
-        if (!hasContactPermission()) {
-            requestContactPermission()
-        } else {
-            loadPhoneContacts()
-        }
+
         edtPhoneNumber = findViewById(R.id.edtPhoneNumber)
         spinnerCountryCode = findViewById(R.id.spinnerCountryCode)
         searchBar = findViewById(R.id.searchBar)
@@ -198,50 +289,59 @@ class CallActivity : AppCompatActivity() {
         fabDialer = findViewById(R.id.fabDialer)
 
 
-        val handle = findViewById<View>(R.id.dragHandle)
+        val dragView = dialerPanel // 🔥 entire panel draggable
+        dialerPanel.isClickable = true
+        dialerPanel.isFocusable = true
+        dragView.setOnTouchListener(object : View.OnTouchListener {
 
-        handle.setOnTouchListener(object : View.OnTouchListener {
-            private var startY = 0f
+            private var lastY = 0f
 
             override fun onTouch(v: View?, event: MotionEvent): Boolean {
-                when (event.action) {
+
+                when (event.actionMasked) {
 
                     MotionEvent.ACTION_DOWN -> {
-                        startY = event.rawY
+                        lastY = event.rawY
                         return true
                     }
 
                     MotionEvent.ACTION_MOVE -> {
-                        dialerPanel.alpha = 0.95f
+                        val dy = event.rawY - lastY
 
-                        val delta = event.rawY - startY
-                        if (delta > 0) {
-                            dialerPanel.translationY = delta
+                        // 🔥 move instantly (no lag)
+                        val newY = dialerPanel.translationY + dy
+
+                        // limit upward movement
+                        if (newY >= 0) {
+                            dialerPanel.translationY = newY
                         }
+
+                        lastY = event.rawY
                         return true
                     }
 
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        val delta = event.rawY - startY
+                    MotionEvent.ACTION_UP -> {
 
-                        if (delta > dialerPanel.height / 4) {
-                            // CLOSE
+                        val shouldClose = dialerPanel.translationY > dialerPanel.height * 0.25
+
+                        if (shouldClose) {
                             dialerPanel.animate()
                                 .translationY(dialerPanel.height.toFloat())
-                                .setDuration(200)
+                                .setDuration(120)
                                 .withEndAction {
                                     dialerPanel.visibility = View.GONE
                                     dialerPanel.translationY = 0f
-                                    fabDialer.setImageResource(android.R.drawable.ic_menu_call)
+                                    fabDialer.setImageResource(R.drawable.ic_dialpad)
+                                    findViewById<View>(R.id.bottomDock).visibility = View.VISIBLE
                                 }
                                 .start()
                         } else {
-                            // SNAP BACK
                             dialerPanel.animate()
                                 .translationY(0f)
-                                .setDuration(150)
+                                .setDuration(120)
                                 .start()
                         }
+
                         return true
                     }
                 }
@@ -249,8 +349,17 @@ class CallActivity : AppCompatActivity() {
             }
         })
 
+        val arrow = findViewById<ImageView>(R.id.imgArrow) // give id to arrow
 
-        val countryAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, countryCodes)
+        arrow.setOnClickListener {
+            spinnerCountryCode.performClick()
+        }
+
+        val countryAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            countryCodes
+        )
         countryAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerCountryCode.adapter = countryAdapter
         spinnerCountryCode.setSelection(countryCodes.indexOf("+91"))
@@ -259,14 +368,24 @@ class CallActivity : AppCompatActivity() {
             emptyList(),
             onAudioClick = { number -> startSmartVoiceCall(number) },
             onVideoClick = { number -> startAppVideoCall(number) },
-            onDeleteClick = { peer -> deleteHistory(peer) }
+            onDeleteClick = { peer -> deleteHistory(peer) },
+            onItemClick = { number ->
+                // ✅ SAME behavior as clicking call button
+                startSmartVoiceCall(number)
+            }
         )
         val recyclerView = findViewById<RecyclerView>(R.id.recyclerMixed)
         recyclerView.adapter = recyclerAdapter
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerAdapter.updateList(listOf("No contact found"))
         if (hasContactPermission()) {
+
             loadPhoneContacts()
+
+            // 🔥 LOAD OFFLINE CACHE IMMEDIATELY
+            loadCachedHistory()
+
+            // 🔥 THEN REFRESH FROM SERVER
             loadCallHistory()
         }
 
@@ -274,11 +393,35 @@ class CallActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                // 🔥 AUTO CLOSE DIALER WHEN SEARCHING
+                if (s.toString().isNotEmpty() && dialerPanel.visibility == View.VISIBLE) {
+                    dialerPanel.visibility = View.GONE
+                    fabDialer.setImageResource(R.drawable.ic_dialpad)
+                    findViewById<View>(R.id.bottomDock).visibility = View.VISIBLE
+                }
 
                 val query = s.toString().trim()
 
                 isSearching = query.isNotEmpty()
+                if (isSearching && !hasContactPermission()) {
 
+                    if (!searchPermissionToastShown) {
+
+                        Toast.makeText(
+                            this@CallActivity,
+                            "Contacts permission required to search contacts",
+                            Toast.LENGTH_SHORT
+                        ).show()
+
+                        searchPermissionToastShown = true
+                    }
+
+                    recyclerAdapter.updateList(
+                        listOf("Allow Contacts permission to search contacts")
+                    )
+
+                    return
+                }
                 if (!isSearching) {
                     loadCallHistory()
                     return
@@ -327,8 +470,25 @@ class CallActivity : AppCompatActivity() {
         dockTranslate.setOnClickListener { startActivity(Intent(this, MainActivity::class.java)) }
 
         btnPickContact.setOnClickListener {
-            val intent =
-                Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+
+            if (!hasContactPermission()) {
+
+                requestContactPermission()
+
+                Toast.makeText(
+                    this,
+                    "Contacts permission required",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                return@setOnClickListener
+            }
+
+            val intent = Intent(
+                Intent.ACTION_PICK,
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            )
+
             startActivityForResult(intent, REQUEST_CONTACT)
         }
 
@@ -356,13 +516,20 @@ class CallActivity : AppCompatActivity() {
             else Toast.makeText(this, "Enter a user/identity", Toast.LENGTH_SHORT).show()
         }
 
+        val bottomDock = findViewById<View>(R.id.bottomDock)
+
         fabDialer.setOnClickListener {
             if (dialerPanel.visibility == View.GONE) {
                 dialerPanel.visibility = View.VISIBLE
-                fabDialer.setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                fabDialer.setImageResource(R.drawable.ic_backspace)
+
+                bottomDock.visibility = View.GONE   // 🔥 hide dock
+
             } else {
                 dialerPanel.visibility = View.GONE
-                fabDialer.setImageResource(android.R.drawable.ic_menu_call)
+                fabDialer.setImageResource(R.drawable.ic_dialpad)
+
+                bottomDock.visibility = View.VISIBLE // 🔥 show dock back
             }
         }
     }
@@ -370,10 +537,24 @@ class CallActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        loadCallHistory()
+
         // Only reload history if search bar is empty
         if (searchBar.text.toString().trim().isEmpty()) {
+
+            // 🔥 SHOW CACHE FIRST
+            loadCachedHistory()
+
+            // 🔥 THEN TRY SERVER
             loadCallHistory()
+        }
+
+        if (hasContactPermission()) {
+
+            if (searchBar.text.toString().isEmpty()) {
+                loadCallHistory()
+            }
+
+            loadPhoneContacts()
         }
     }
 
@@ -387,7 +568,7 @@ class CallActivity : AppCompatActivity() {
             put("peer", peer.replace("[^0-9]".toRegex(), ""))
         }
 
-        httpPost("$BACKEND_BASE_URL/delete-call-history", json) { ok, _, _ ->
+        httpPost("${NetworkConfig.BASE_URL}/delete-call-history", json) { ok, _, _ ->
             if (ok) {
                 runOnUiThread { loadCallHistory() }
             }
@@ -397,10 +578,10 @@ class CallActivity : AppCompatActivity() {
     private fun toggleDialer() {
         if (dialerPanel.visibility == View.VISIBLE) {
             dialerPanel.visibility = View.GONE
-            fabDialer.setImageResource(android.R.drawable.ic_menu_call)
+            fabDialer.setImageResource(R.drawable.ic_dialpad)
         } else {
             dialerPanel.visibility = View.VISIBLE
-            fabDialer.setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+            fabDialer.setImageResource(R.drawable.ic_backspace)
         }
     }
 
@@ -414,10 +595,11 @@ class CallActivity : AppCompatActivity() {
     // ---------- Outgoing PSTN (audio) via Twilio Voice ----------
     private fun startPstnCall(e164Number: String) {
         CallHolder.isOutgoing = true   // ✅ mark early
+
         val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         val idDigits = prefs.getString("identity", CURRENT_USER_ID)?.replace("[^0-9]".toRegex(), "")
             ?: CURRENT_USER_ID
-        httpGet("$BACKEND_BASE_URL/voice-token?identity=$idDigits") { ok, json, err ->
+        httpGet("${NetworkConfig.BASE_URL}/voice-token?identity=$idDigits") { ok, json, err ->
             if (!ok) {
                 runOnUiThread {
                     Toast.makeText(this, "Voice token error: $err", Toast.LENGTH_SHORT).show()
@@ -482,12 +664,48 @@ class CallActivity : AppCompatActivity() {
             }
         }
 
+        if (requestCode == CAMERA_PERMISSION_CODE) {
+
+            if (
+                grantResults.isNotEmpty() &&
+                grantResults[0] ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "Camera permission granted. Please try again.",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+            } else {
+
+                Toast.makeText(
+                    this,
+                    "Camera permission is required for video calls.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
         if (requestCode == CONTACT_PERMISSION_CODE) {
-            if (grantResults.isNotEmpty() &&
-                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+
+            if (
+                grantResults.isNotEmpty() &&
+                grantResults[0] ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
 
                 loadPhoneContacts()
                 loadCallHistory()
+
+            } else {
+
+                Toast.makeText(
+                    this,
+                    "Contacts permission is required to pick contacts",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -508,8 +726,12 @@ class CallActivity : AppCompatActivity() {
 
 
     private fun loadPhoneContacts() {
+        if (!hasContactPermission()) {
+            return
+        }
 
         contactsList.clear()
+
 
         val cursor = contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -569,20 +791,27 @@ class CallActivity : AppCompatActivity() {
         return number.replace("[^0-9]".toRegex(), "")
     }
 
-    private fun startSmartVoiceCall(targetNumber: String) {
 
-        if (CallStateManager.state != CallStateManager.State.IDLE)  {
-            Toast.makeText(this,"Call already in progress",Toast.LENGTH_SHORT).show()
+
+    private fun startSmartVoiceCall(targetNumber: String) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val active = cm.activeNetworkInfo
+
+        if (active == null || !active.isConnected) {
+            Toast.makeText(this, "No internet connection", Toast.LENGTH_SHORT).show()
             return
         }
-        if (isCalling) {
-            Log.d("CallActivity", "Call already in progress")
+        if (isCalling || CallStateManager.state != CallStateManager.State.IDLE) {
+            Toast.makeText(this, "Call already in progress", Toast.LENGTH_SHORT).show()
             return
         }
 
         isCalling = true
+        CallStateManager.isCallEnded = false
+
 
         if (!hasAudioPermission()) {
+            isCalling = false
             requestAudioPermission()
             return
         }
@@ -593,12 +822,22 @@ class CallActivity : AppCompatActivity() {
 
 
         // 1️⃣ Get Voice token
-        httpGet("$BACKEND_BASE_URL/voice-token?identity=$fromDigits") { ok, json, err ->
+        httpGet("${NetworkConfig.BASE_URL}/voice-token?identity=$fromDigits") { ok, json, err ->
+
             if (!ok) {
                 isCalling = false
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@CallActivity,
+                        "Server is down",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
                 return@httpGet
             }
-            if (!ok) return@httpGet
+
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(Intent(this, CallForegroundService::class.java))
@@ -612,7 +851,7 @@ class CallActivity : AppCompatActivity() {
 
             // 3️⃣ Ask backend to call callee
             httpPost(
-                "$BACKEND_BASE_URL/call-user",
+                "${NetworkConfig.BASE_URL}/call-user",
                 JSONObject().apply {
                     put("fromIdentity", fromDigits)
                     put("toIdentity", targetNumber.replace("[^0-9]".toRegex(), ""))
@@ -621,10 +860,30 @@ class CallActivity : AppCompatActivity() {
 
                 if (!ok) {
                     isCalling = false
+
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@CallActivity,
+                            "Server is down",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
                     return@httpPost
                 }
 
                 val status = json.optString("status")
+                if (status == "not_registered") {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@CallActivity,
+                            "User not registered. Invite them to join.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    isCalling = false
+                    return@httpPost
+                }
 
                 if (status == "busy") {
                     runOnUiThread {
@@ -646,8 +905,16 @@ class CallActivity : AppCompatActivity() {
                     .build()
 
                 val call = Voice.connect(this, options, voiceListener)
+                startOutgoingTimeout()
+                callTimeoutHandler = Handler(Looper.getMainLooper())
+
+
+                callTimeoutHandler = Handler(Looper.getMainLooper())
+                callTimeoutHandler?.removeCallbacksAndMessages(null)
+                CallStateManager.state = CallStateManager.State.OUTGOING
 
                 CallStateManager.setOutgoing(call)
+
 
                 runOnUiThread {
 
@@ -677,17 +944,89 @@ class CallActivity : AppCompatActivity() {
                 isCalling = false
             }
         }
+
+        callTimeoutHandler = Handler(Looper.getMainLooper())
+
+
+    }
+
+
+
+
+    private fun notifyBackendEndCall() {
+        try {
+            val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
+            val from = prefs.getString("identity", "") ?: ""
+            val to = edtPhoneNumber.text.toString()
+
+            val json = JSONObject().apply {
+                put("fromIdentity", from)
+                put("toIdentity", to)
+            }
+
+            val body = json.toString()
+                .toRequestBody("application/json".toMediaType())
+
+            val req = Request.Builder()
+                .url("${NetworkConfig.BASE_URL}/end-call")
+                .post(body)
+                .build()
+
+            httpClient.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {}
+                override fun onResponse(call: okhttp3.Call, response: Response) {}
+            })
+
+        } catch (_: Exception) {}
     }
 
 
     // ---------- Outgoing App↔App video via Twilio Video ----------
     private fun startAppVideoCall(peerIdentity: String) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val active = cm.activeNetworkInfo
+
+        if (active == null || !active.isConnected) {
+            Toast.makeText(this, "No internet connection", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (isCalling) {
             Log.d("CallActivity", "Call already in progress")
             return
         }
 
         isCalling = true
+        CallStateManager.isCallEnded = false
+        if (!hasAudioPermission()) {
+
+            isCalling = false
+
+            requestAudioPermission()
+
+            Toast.makeText(
+                this,
+                "Microphone permission required for video calls",
+                Toast.LENGTH_LONG
+            ).show()
+
+            return
+        }
+
+        if (!hasCameraPermission()) {
+
+            isCalling = false
+
+            requestCameraPermission()
+
+            Toast.makeText(
+                this,
+                "Camera permission required for video calls",
+                Toast.LENGTH_LONG
+            ).show()
+
+            return
+        }
+        startOutgoingTimeout()
         // ✅ Always prepend country code if missing
         val selectedCode = spinnerCountryCode.selectedItem.toString()
         val normalized = PhoneUtils.normalizeIdentity(peerIdentity)
@@ -703,6 +1042,7 @@ class CallActivity : AppCompatActivity() {
                     "No Twilio identity found — please re-login.",
                     Toast.LENGTH_LONG
                 ).show()
+                isCalling = false
             }
             return
         }
@@ -715,6 +1055,7 @@ class CallActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG
                 ).show()
             }
+            isCalling = false
             return
         }
 
@@ -754,17 +1095,35 @@ class CallActivity : AppCompatActivity() {
 
         Log.d("VideoCall", "🎥 Sending video invite: $fromIdentity ➡️ $normalized")
 
-        httpPost("$BACKEND_BASE_URL/video-invite", payload) { ok, json, err ->
+        httpPost("${NetworkConfig.BASE_URL}/video-invite", payload) { ok, json, err ->
             if (!ok) {
+                isCalling = false
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this@CallActivity,
+                        "Server is down",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                return@httpPost
+            }
+
+            val status = json.optString("status")
+
+            if (status == "not_registered") {
+                runOnUiThread {
+                    Toast.makeText(
+                        this@CallActivity,
+                        "User not registered for video call",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 isCalling = false
                 return@httpPost
             }
-            if (!ok) {
-                runOnUiThread {
-                    Toast.makeText(this, "Video start error: $err", Toast.LENGTH_LONG).show()
-                }
-                return@httpPost
-            }
+
 
             val token = json.optString("token")
             val room = json.optString("room")
@@ -772,9 +1131,11 @@ class CallActivity : AppCompatActivity() {
                 runOnUiThread {
                     Toast.makeText(this, "Invalid server response", Toast.LENGTH_LONG).show()
                 }
+                isCalling = false
                 return@httpPost
             }
-
+            CallStateManager.state = CallStateManager.State.VIDEO_OUTGOING
+            CallStateManager.isCallEnded = false
             // ✅ Start video call UI (does not touch Voice SDK)
             val i = Intent(this, CallScreenActivity::class.java).apply {
                 putExtra("call_mode", CallMode.APP_VIDEO.name)
@@ -782,12 +1143,20 @@ class CallActivity : AppCompatActivity() {
                 putExtra("room_name", room)
                 putExtra("access_token", token)
             }
+            runOnUiThread {
+                startActivity(i)
+            }
+            CallStateManager.state = CallStateManager.State.VIDEO_OUTGOING
             CallStateManager.startOutgoingVideo(
                 this,
                 room,
                 token,
                 normalized
             )
+            // 🔥 ADD THIS EXACTLY BELOW startOutgoingVideo()
+            callTimeoutHandler = Handler(Looper.getMainLooper())
+            callTimeoutHandler?.removeCallbacksAndMessages(null)
+
             isCalling = false
         }
 
@@ -866,18 +1235,20 @@ class CallActivity : AppCompatActivity() {
     // ----- HTTP helpers (labels fixed; OkHttp types explicit) -----
     private fun httpGet(url: String, cb: (ok: Boolean, json: JSONObject, err: String?) -> Unit) {
         val req = Request.Builder().url(url).get().build()
-        OkHttpClient().newCall(req).enqueue(object : Callback {
+        httpClient.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: OkHttpCall, e: IOException) =
                 cb(false, JSONObject(), e.message)
 
             override fun onResponse(call: OkHttpCall, response: Response) {
                 response.use {
                     val body = it.body?.string().orEmpty()
-                    cb(
-                        it.isSuccessful,
-                        JSONObject(if (body.isEmpty()) "{}" else body),
-                        if (it.isSuccessful) null else it.message
-                    )
+
+                    try {
+                        val jsonResp = if (body.isNotEmpty()) JSONObject(body) else JSONObject()
+                        cb(it.isSuccessful, jsonResp, if (it.isSuccessful) null else it.message)
+                    } catch (e: Exception) {
+                        cb(false, JSONObject(), "Invalid server response")
+                    }
                 }
             }
         })
@@ -890,7 +1261,7 @@ class CallActivity : AppCompatActivity() {
     ) {
         val body = json.toString().toRequestBody("application/json".toMediaType())
         val req = Request.Builder().url(url).post(body).build()
-        OkHttpClient().newCall(req).enqueue(object : okhttp3.Callback {
+        httpClient.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: okhttp3.Call, e: IOException) {
                 cb(false, JSONObject(), e.message)
             }
@@ -898,11 +1269,12 @@ class CallActivity : AppCompatActivity() {
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 response.use {
                     val b = it.body?.string().orEmpty()
+
                     try {
-                        val jsonResp = JSONObject(if (b.isEmpty()) "{}" else b)
+                        val jsonResp = if (b.isNotEmpty()) JSONObject(b) else JSONObject()
                         cb(it.isSuccessful, jsonResp, if (it.isSuccessful) null else it.message)
                     } catch (e: Exception) {
-                        cb(false, JSONObject(), e.message)
+                        cb(false, JSONObject(), "Invalid server response")
                     }
                 }
             }
@@ -920,13 +1292,28 @@ class CallActivity : AppCompatActivity() {
     }
 
 
+
+
+    private fun loadCachedHistory() {
+        val cached = prefs.getString("call_history_cache", null)
+
+        if (cached != null) {
+            val list = cached.split("||")
+            recyclerAdapter.updateList(list)
+        } else {
+            recyclerAdapter.updateList(listOf("No calls yet"))
+        }
+    }
     private fun loadCallHistory() {
         if (isSearching) return
         val identity = prefs.getString("identity", "")!!
             .replace("[^0-9]".toRegex(), "")
         Log.d("DEBUG", "Contacts size: ${contactsList.size}")
-        httpGet("$BACKEND_BASE_URL/call-history?identity=$identity") { ok, json, _ ->
-            if (!ok) return@httpGet
+        httpGet("${NetworkConfig.BASE_URL}/call-history?identity=$identity") { ok, json, _ ->
+            if (!ok) {
+                runOnUiThread { loadCachedHistory() }
+                return@httpGet
+            }
 
             val list = mutableListOf<String>()
             val arr = json.getJSONArray("history")
@@ -976,6 +1363,8 @@ class CallActivity : AppCompatActivity() {
                     Log.e("CallHistory", "Date parse failed: $lastRaw")
                 }
             }
+            // SAVE CACHE
+            prefs.edit().putString("call_history_cache", list.joinToString("||")).apply()
 
             runOnUiThread {
                 recyclerAdapter.updateList(
@@ -983,6 +1372,30 @@ class CallActivity : AppCompatActivity() {
                     else list
                 )
             }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        callTimeoutHandler?.removeCallbacksAndMessages(null)
+    }
+
+    private fun notifyBackendEndCallSafely() {
+
+        try {
+            val json = JSONObject().apply {
+                val cleanId = CURRENT_USER_ID.replace("[^0-9]".toRegex(), "")
+
+                val json = JSONObject().apply {
+                    put("fromIdentity", cleanId)
+                    put("toIdentity", PhoneUtils.normalizeIdentity(CallStateManager.caller ?: ""))
+                }
+            }
+
+            httpPost("${NetworkConfig.BASE_URL}/end-call", json) { _, _, _ -> }
+
+        } catch (e: Exception) {
+            Log.e("END_CALL", "Failed to notify backend")
         }
     }
 }

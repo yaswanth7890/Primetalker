@@ -1,5 +1,5 @@
 package com.example.myapplication
-
+import com.primetalker.app.R
 
 import android.app.KeyguardManager
 import android.app.Notification
@@ -72,8 +72,16 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     private val CHANNEL_ID = "incoming_call_channel"
     private val CHAT_CHANNEL_ID = "chat_messages_channel"
     private val CHAT_GROUP = "chat_messages_group"
-    private val chatNotificationStore = mutableMapOf<String, MutableList<String>>()
-    private val BASE_URL = "https://nodical-earlie-unyieldingly.ngrok-free.dev" // 🔧 change if using ngrok or deployed server
+    companion object {
+
+        private val chatNotificationStore = mutableMapOf<String, MutableList<String>>()
+
+        fun clearChatNotifications(peer: String) {
+            chatNotificationStore.remove(peer)
+        }
+        private val shownMessageIds = mutableSetOf<String>()
+    }
+
 
     override fun onNewToken(token: String) {
         val prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
@@ -92,7 +100,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
             val reqBody = json.toString().toRequestBody("application/json".toMediaType())
             val req = Request.Builder()
-                .url("$BASE_URL/register")
+                .url("${NetworkConfig.BASE_URL}/register")
                 .post(reqBody)
                 .build()
 
@@ -152,10 +160,21 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         when (data["type"]) {
             "VIDEO_INVITE" -> {
 
-                if (CallStateManager.state != CallStateManager.State.IDLE ||
-                    CallStateManager.isCallEnded) {
+                val now = System.currentTimeMillis()
 
-                    Log.e("CALL_FIX", "🚫 Ignoring VIDEO_INVITE — already ended or busy")
+// ❌ BLOCK stale invites (within 40 sec after call ended)
+                if (now - CallStateManager.lastCallEndTime < 1000) {
+
+                    Log.e("CALL_FIX", "🚫 Ignoring stale VIDEO_INVITE (delayed FCM)")
+                    return
+                }
+
+// ✅ Only block if actually in active call
+                if (CallStateManager.state == CallStateManager.State.CONNECTED ||
+                    CallStateManager.state == CallStateManager.State.OUTGOING ||
+                    CallStateManager.state == CallStateManager.State.VIDEO_CONNECTED) {
+
+                    Log.e("CALL_FIX", "🚫 Busy → ignoring VIDEO_INVITE")
                     return
                 }
 
@@ -172,7 +191,35 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     room = room,
                     token = data["token"]
                 )
+                if (AppVisibility.isForeground(this)) {
+
+                    val uiIntent = Intent(this, IncomingCallActivity::class.java).apply {
+
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+
+                        putExtra("incoming_type", "VIDEO")
+
+                        putExtra(
+                            "from",
+                            from.replace("[^0-9+]".toRegex(), "")
+                        )
+
+                        putExtra("room", room)
+
+                        putExtra("opened_from_notification", false)
+                    }
+
+                    startActivity(uiIntent)
+
+                    Log.d("VIDEO_FIX", "✅ Opened IncomingCallActivity directly")
+                }
             }
+
+
 
 
 
@@ -195,9 +242,29 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
             "END_CALL" -> {
 
-                Log.d("FCM","🔥 END_CALL received")
+                Log.d("FCM","🔥 END_CALL received → force closing everything")
 
+                // 1. End state
                 CallStateManager.endCall(applicationContext)
+
+                // 2. Stop incoming ringing service
+                try {
+                    stopService(Intent(this, IncomingCallService::class.java))
+                } catch (_: Exception) {}
+
+                // 3. Kill notifications
+                try {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(9999)   // incoming
+                    nm.cancel(9002)   // ongoing (if used)
+                } catch (_: Exception) {}
+
+                // 4. FORCE CLOSE UI (THIS IS THE MISSING PART)
+                val i = Intent("ACTION_FORCE_END_CALL").apply {
+                    putExtra("reason", "remote_end")
+                    `package` = packageName
+                }
+                sendBroadcast(i)
             }
 
             "CALLEE_ANSWERED" -> {
@@ -219,14 +286,15 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     data["sender"]!!
                 )
                 val encrypted = data["original"]!!
-                val text = CryptoUtils.decrypt(encrypted)
+                val text = data["original"]!!
 
                 Log.d("CHAT_DEBUG", "encrypted=$encrypted")
                 Log.d("CHAT_DEBUG", "decrypted=$text")
                 val isChatOpenForThisPeer = AppVisibility.currentChatPeer == peer
                 val messageId = data["messageId"] ?: java.util.UUID.randomUUID().toString()
-                if (!isChatOpenForThisPeer) {
-                    showChatNotification(peer, text)
+                // ❌ DO NOT show manually if notification payload exists
+                if (msg.notification == null && !isChatOpenForThisPeer) {
+                    showChatNotification(peer, messageId, text)
                 }
                 CoroutineScope(Dispatchers.IO).launch {
 
@@ -255,7 +323,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     if (isChatOpenForThisPeer) {
 
                         val readIntent = Intent("ACTION_MESSAGE_READ").apply {
-                            putExtra("messageId", "ALL")
+
                             `package` = packageName
                         }
 
@@ -349,7 +417,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("$BASE_URL/chat/delivered")
+            .url("${NetworkConfig.BASE_URL}/chat/delivered")
             .post(body)
             .build()
 
@@ -382,7 +450,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 .toRequestBody("application/json".toMediaType())
 
             val req = Request.Builder()
-                .url("$BASE_URL/busy-call")
+                .url("${NetworkConfig.BASE_URL}/busy-call")
                 .post(body)
                 .build()
 
@@ -433,8 +501,14 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         val isScreenLocked = keyguardManager.isKeyguardLocked
         val isForeground = AppVisibility.isForeground(this)
 // ADD THIS
-        if (CallStateManager.state != CallStateManager.State.IDLE) {
-            Log.e("CALL_FIX", "🚫 Blocking incoming UI — not idle")
+        if (
+            CallStateManager.state == CallStateManager.State.CONNECTED ||
+            CallStateManager.state == CallStateManager.State.OUTGOING ||
+            CallStateManager.state == CallStateManager.State.VIDEO_CONNECTED ||
+            CallStateManager.state == CallStateManager.State.VIDEO_OUTGOING
+        ) {
+
+            Log.e("CALL_FIX", "🚫 Busy → ignoring incoming video")
             return
         }
 
@@ -466,9 +540,8 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         val openUI = Intent(this, IncomingCallActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra("incoming_type", kind)
-            val cleanNumber = from
-                .replace("client:", "")
-                .replace("[^0-9]".toRegex(), "")
+            val cleanNumber =
+                PhoneUtils.sanitizePhoneNumber(from)
 
             putExtra("from", cleanNumber)
             room?.let { putExtra("room", it) }
@@ -492,30 +565,54 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         )
 
 
+        val acceptIntent = Intent(this, IncomingCallActivity::class.java).apply {
 
-        val acceptIntent = Intent(this, CallNotificationService::class.java).apply {
-            action = CallNotificationService.ACTION_ACCEPT
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
 
-            putExtra("caller", from)
-            putExtra("isVideo", kind == "VIDEO")
-            putExtra("room_name", room)
-            putExtra("access_token", token)
+            putExtra("incoming_type", kind)
+
+            val cleanNumber =
+                PhoneUtils.sanitizePhoneNumber(from)
+
+            putExtra("from", cleanNumber)
+
+            room?.let {
+                putExtra("room", it)
+            }
+
+            token?.let {
+                putExtra("access_token", it)
+            }
+
+            putExtra("opened_from_notification", true)
         }
 
-        val acceptPendingIntent = PendingIntent.getService(
+        val acceptPendingIntent = PendingIntent.getActivity(
             this,
             1001,
             acceptIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val contactName = PhoneUtils.getContactName(this, from)
+        val cleanNumber =
+            PhoneUtils.sanitizePhoneNumber(from)
+
+        val formattedNumber =
+            PhoneUtils.formatInternational(cleanNumber)
+
+        val contactName =
+            PhoneUtils.getContactName(this, cleanNumber)
 
         val displayText =
-            if (contactName != null)
-                "$contactName\n${PhoneUtils.formatInternational(from)}"
-            else
-                PhoneUtils.formatInternational(from)
+            if (!contactName.isNullOrBlank()) {
+                contactName
+            } else {
+                formattedNumber
+            }
 
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.call_img)
@@ -549,18 +646,20 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 // 🔥 Start ringtone service safely
         try {
             val ringIntent = Intent(this, IncomingCallService::class.java).apply {
-                val cleanNumber = from
-                    .replace("client:", "")
-                    .replace("[^0-9]".toRegex(), "")
+                val cleanNumber =
+                    PhoneUtils.sanitizePhoneNumber(from)
 
                 putExtra("from", cleanNumber)
                 putExtra("kind", kind == "VIDEO")
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(ringIntent)
-            } else {
+            try {
+
                 startService(ringIntent)
+
+            } catch (e: Exception) {
+
+                Log.e("FCM", "Failed to start IncomingCallService: ${e.message}")
             }
 
         } catch (e: Exception) {
@@ -568,23 +667,25 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         }
 
 
-        // 🔥 ALWAYS OPEN UI (lock screen + foreground)
-        try {
-            startActivity(openUI)
-        } catch (e: Exception) {
-            Log.e("FCM", "Failed to launch IncomingCallActivity: ${e.message}")
-        }
     }
 
 
 
-    private fun showChatNotification(peer: String, message: String) {
-
+    private fun showChatNotification(peer: String, messageId: String, message: String){
+        if (shownMessageIds.contains(messageId)) {
+            return // ❌ already shown
+        }
+        shownMessageIds.add(messageId)
         val name = PhoneUtils.getDisplayName(this, peer)
 
         val messages = chatNotificationStore.getOrPut(peer) { mutableListOf() }
 
         messages.add(message)
+
+// keep only last 5 messages
+        if (messages.size > 5) {
+            messages.removeAt(0)
+        }
 
         val intent = Intent(this, ChatActivity::class.java).apply {
             putExtra("peer_identity", peer)
@@ -600,8 +701,8 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
         val messagingStyle = NotificationCompat.MessagingStyle(name)
 
-        // show only last 5 messages
-        messages.takeLast(5).forEach {
+        // show only last 3 messages
+        messages.takeLast(3).forEach {
 
             val trimmed =
                 if (it.length > 80)
@@ -613,7 +714,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         val notification = NotificationCompat.Builder(this, CHAT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.chat_img)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setStyle(messagingStyle)
             .setContentTitle("$name (${messages.size} messages)")
             .setContentIntent(pendingIntent)
@@ -635,7 +736,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         val totalChats = chatNotificationStore.size
 
         val summary = NotificationCompat.Builder(this, CHAT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.chat_img)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("$totalChats chats")
             .setContentText("New messages")
             .setGroup(CHAT_GROUP)
@@ -666,7 +767,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("$BASE_URL/chat/read")
+            .url("${NetworkConfig.BASE_URL}/chat/read")
             .post(body)
             .build()
 

@@ -11,17 +11,17 @@ plugins {
 
 
 android {
-    namespace = "com.example.myapplication"
-    compileSdk = 34
+    namespace = "com.primetalker.app"
+    compileSdk = 35
 
 
 
     defaultConfig {
-        applicationId = "com.example.myapplication"
+        applicationId = "com.primetalker.app"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 35
+        versionCode = 5
+        versionName = "1.4"
         multiDexEnabled = true
     }
 
@@ -104,6 +104,7 @@ dependencies {
     implementation("com.googlecode.libphonenumber:libphonenumber:8.13.17")
 
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+
 
 }
 

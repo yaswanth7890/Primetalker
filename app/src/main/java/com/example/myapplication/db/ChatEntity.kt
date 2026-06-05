@@ -20,7 +20,10 @@ data class ChatEntity(
     val isRead: Boolean = false,
 
     @ColumnInfo(name = "status")
-    var status: String = "SENT",
+    var status: String,
+
+    @ColumnInfo(name = "readSynced")
+    var readSynced: Boolean = false
 
 
 

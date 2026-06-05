@@ -7,8 +7,6 @@ import org.json.JSONObject
 
 object ChatNetwork {
 
-    private const val URL =
-        "https://nodical-earlie-unyieldingly.ngrok-free.dev/chat/send"
 
     fun send(
         messageId: String,
@@ -16,6 +14,11 @@ object ChatNetwork {
         to: String,
         text: String
     ) {
+
+        val client = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
 
         val json = JSONObject().apply {
             put("messageId", messageId)
@@ -30,10 +33,27 @@ object ChatNetwork {
 
         val req =
             Request.Builder()
-                .url(URL)
+                .url("${NetworkConfig.BASE_URL}/chat/send")
                 .post(body)
                 .build()
 
-        OkHttpClient().newCall(req).execute()
+        val response = try {
+            client.newCall(req).execute()
+        } catch (e: Exception) {
+            throw Exception("Network failed")
+        }
+        val bodyStr = response.body?.string() ?: "{}"
+        val responseJson = JSONObject(bodyStr)
+
+        val delivered = responseJson.optBoolean("delivered", false)
+
+        if (!response.isSuccessful) {
+            throw Exception("Send failed")
+        }
+
+// 🔥 IMPORTANT FIX
+        if (!delivered) {
+            throw Exception("Not delivered → retry")
+        }
     }
 }

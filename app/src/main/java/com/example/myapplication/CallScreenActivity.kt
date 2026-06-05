@@ -1,5 +1,5 @@
 package com.example.myapplication
-
+import com.primetalker.app.R
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
@@ -48,6 +48,7 @@ import java.io.File
 import android.media.MediaPlayer
 import android.os.Build
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.core.view.WindowCompat
 
 
 private lateinit var audioManager: AudioManager
@@ -97,14 +98,14 @@ class CallScreenActivity : AppCompatActivity() {
     // Timer / notification sync
     private var timer: CountDownTimer? = null
     private var elapsed = 0L
+    private var cleanedNumber = ""
     private val running = AtomicBoolean(false)
 
     // Permissions
     private val REQ_PERMS = 101
     private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
 
-    // Backend
-    private val BACKEND_BASE_URL = "https://nodical-earlie-unyieldingly.ngrok-free.dev"
+
     private val prefs by lazy { getSharedPreferences("app_prefs", MODE_PRIVATE) }
 
 
@@ -122,13 +123,32 @@ class CallScreenActivity : AppCompatActivity() {
     private val endCallReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
 
-            if (intent?.action != "ACTION_FORCE_END_CALL") return
+            val reason = intent?.getStringExtra("reason")
 
-            Log.d("CALL_FIX", "🔥 FORCE END RECEIVED IN UI")
-
-            runOnUiThread {
-                finishCallGracefully()   // 🔥 THIS IS THE REAL FIX
+            if (reason == "timeout") {
+                Toast.makeText(
+                    this@CallScreenActivity,
+                    "No response from user",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
+            if (!CallStateManager.isCallEnded) {
+                CallStateManager.endCall(this@CallScreenActivity)
+            }
+            releaseAudioResources()
+            finish()
+        }
+    }
+
+    private val reconnectReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            txtCallTimer.text = "Reconnecting..."
+        }
+    }
+
+    private val restoredReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            // timer resumes automatically (you already have handler)
         }
     }
 
@@ -141,11 +161,13 @@ class CallScreenActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             Log.d(TAG, "CALLEE_ANSWERED broadcast received — starting timer")
 
-            if (mode == CallMode.APP_VIDEO) {
-                return // ❌ IGNORE for video
-            }
 
-            CallNotificationService.startOngoing(this@CallScreenActivity, txtCallerName.text.toString(), mode == CallMode.APP_VIDEO)
+
+            CallNotificationService.startOngoing(
+                this@CallScreenActivity,
+                cleanedNumber,
+                mode == CallMode.APP_VIDEO
+            )
         }
     }
 
@@ -157,8 +179,8 @@ class CallScreenActivity : AppCompatActivity() {
     // Twilio Video listeners
     private val roomListener = object : Room.Listener {
         override fun onConnected(room: Room) {
-            CallStateManager.state = CallStateManager.State.VIDEO_CONNECTED
 
+            CallStateManager.state = CallStateManager.State.VIDEO_CONNECTED
             runOnUiThread {
                 Log.d(TAG, "Video room connected")
 
@@ -171,13 +193,14 @@ class CallScreenActivity : AppCompatActivity() {
 
                 CallNotificationService.startOngoing(
                     this@CallScreenActivity,
-                    txtCallerName.text.toString(),
+                    cleanedNumber,
                     true
                 )
             }
         }
 
         override fun onParticipantConnected(room: Room, participant: RemoteParticipant) {
+            CallStateManager.state = CallStateManager.State.VIDEO_CONNECTED
             attachRemoteListener(participant, remoteListener)
             runOnUiThread {
 
@@ -193,10 +216,19 @@ class CallScreenActivity : AppCompatActivity() {
 
         override fun onDisconnected(room: Room, e: TwilioException?) {
             runOnUiThread {
-                finishCallGracefully()   // 🔥 FIRST
+
+                Log.e("CALL_FIX", "🔥 VIDEO DISCONNECTED → notifying backend")
+
+                finishCallGracefully()
                 stopTimer()
                 CallNotificationService.stopService(this@CallScreenActivity)
-                CallStateManager.endCall(this@CallScreenActivity)
+
+                if (!CallStateManager.isCallEnded) {
+                    CallStateManager.endCall(this@CallScreenActivity)
+                }
+
+                // ✅🔥 ADD THIS LINE (CRITICAL)
+                notifyBackendEndCallSafely()
             }
         }
 
@@ -248,6 +280,10 @@ class CallScreenActivity : AppCompatActivity() {
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.BLACK
+
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+            .isAppearanceLightStatusBars = false
         CallHolder.callEnded = false
 // 🔥 prevent duplicate call screens
 
@@ -257,19 +293,12 @@ class CallScreenActivity : AppCompatActivity() {
             stopService(Intent(this, IncomingCallService::class.java))
         } catch (_: Exception) {}
 
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_call_screen)
 
         CallHolder.captionHistory.clear()
 
 
-        if (intent?.action == "ACTION_ACCEPT_FROM_NOTIFICATION") {
-
-            if (mode == CallMode.PSTN_AUDIO) {
-                acceptInviteDirectly()
-            }
-
-            // ❌ DO NOTHING FOR VIDEO
-        }
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
 
@@ -282,22 +311,43 @@ class CallScreenActivity : AppCompatActivity() {
             txtCallTimer.text = String.format("%02d:%02d", elapsed / 60, elapsed % 60)
         }
         val rawNumber =
-            CallHolder.callerDisplayName
-                ?: CallStateManager.caller
-                ?: intent.getStringExtra("display_name")
-                ?: "Unknown"
-        val cleanedNumber = rawNumber
-            .replace("client:", "")
-            .replace("[^0-9]".toRegex(), "")
-            .let { "+$it" }
-        val contactName = PhoneUtils.getContactName(this, cleanedNumber)
+            PhoneUtils.sanitizePhoneNumber(
+                CallHolder.callerDisplayName
+                    ?: CallStateManager.caller
+                    ?: intent.getStringExtra("display_name")
+                    ?: "Unknown"
+            )
+        cleanedNumber = rawNumber
+        val contactName =
+            PhoneUtils.getContactName(this, cleanedNumber)
+
+        val formattedNumber =
+            PhoneUtils.formatInternational(cleanedNumber)
+
+// Reject fake "contact names" that are actually numbers
+        val isRealContact =
+            !contactName.isNullOrBlank() &&
+                    !contactName.matches(Regex("[+0-9\\s-]+"))
 
         txtCallerName.text =
-            if (!contactName.isNullOrEmpty())
-                "$contactName\n${PhoneUtils.formatInternational(cleanedNumber)}"
-            else
-                PhoneUtils.formatInternational(cleanedNumber)
+            if (isRealContact) {
+
+                "$contactName\n$formattedNumber"
+
+            } else {
+
+                formattedNumber
+            }
         mode = CallMode.valueOf(intent.getStringExtra("call_mode") ?: CallMode.PSTN_AUDIO.name)
+
+        if (intent?.action == "ACTION_ACCEPT_FROM_NOTIFICATION") {
+
+            if (mode == CallMode.PSTN_AUDIO) {
+                acceptInviteDirectly()
+            }
+
+            // ❌ DO NOTHING FOR VIDEO
+        }
         // 🔥 FIX: FORCE VIDEO CONNECT WHEN OPENED FROM NOTIFICATION
         if (mode == CallMode.APP_VIDEO) {
 
@@ -334,7 +384,7 @@ class CallScreenActivity : AppCompatActivity() {
         btnEndCall.setOnClickListener {
 
             Log.d("CALL_FIX", "🔴 USER PRESSED END")
-
+            releaseAudioResources()
             // 🔥 1. Kill video immediately
             finishCallGracefully()
 
@@ -343,6 +393,7 @@ class CallScreenActivity : AppCompatActivity() {
 
             // 🔥 3. Notify backend
             notifyBackendEndCallSafely()
+
         }
 
         btnSpeaker.setOnClickListener { toggleSpeaker() }
@@ -362,13 +413,9 @@ class CallScreenActivity : AppCompatActivity() {
         registerSafeReceiver(captionReceiver, "ACTION_LIVE_CAPTION")
         registerSafeReceiver(userBusyReceiver, "ACTION_USER_BUSY")
         registerSafeReceiver(videoEndReceiver, "ACTION_END_VIDEO_CALL")
-        Handler(Looper.getMainLooper()).post(object : Runnable {
-            override fun run() {
-                val sec = CallNotificationService.globalSeconds
-                txtCallTimer.text = String.format("%02d:%02d", sec / 60, sec % 60)
-                Handler(Looper.getMainLooper()).postDelayed(this, 1000)
-            }
-        })
+        registerSafeReceiver(reconnectReceiver, "ACTION_CALL_RECONNECTING")
+        registerSafeReceiver(restoredReceiver, "ACTION_CALL_RESTORED")
+
 
 
 
@@ -389,6 +436,75 @@ class CallScreenActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupBluetoothAudio() {
+
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+
+        // 🔥 Bluetooth headset connected
+        if (am.isBluetoothScoAvailableOffCall ||
+            am.isBluetoothA2dpOn){
+
+            try {
+
+                am.startBluetoothSco()
+                am.isBluetoothScoOn = true
+
+                Log.d(TAG, "🎧 Bluetooth SCO enabled")
+
+            } catch (e: Exception) {
+
+                Log.e(TAG, "Bluetooth SCO failed: ${e.message}")
+            }
+        }
+    }
+
+
+
+    private fun releaseAudioResources() {
+
+
+        // 🔥 VIDEO FIX START
+        try {
+            room?.disconnect()
+            room = null
+        } catch (_: Exception) {}
+
+        try {
+            localVideo?.release()
+            localVideo = null
+        } catch (_: Exception) {}
+
+        try {
+            videoCapturer?.stopCapture()
+        } catch (_: Exception) {}
+
+        try {
+            localAudio?.release()
+            localAudio = null
+        } catch (_: Exception) {}
+        // 🔥 VIDEO FIX END
+
+        try {
+            CallStateManager.localAudioTrack?.release()
+            CallStateManager.localAudioTrack = null
+        } catch (_: Exception) {}
+
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audioManager.stopBluetoothSco()
+            audioManager.isBluetoothScoOn = false
+            audioManager.mode = AudioManager.MODE_NORMAL
+            audioManager.isMicrophoneMute = false
+            audioManager.isSpeakerphoneOn = false
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            }
+
+        } catch (_: Exception) {}
+    }
 
     private fun restoreCaptions() {
 
@@ -409,12 +525,7 @@ class CallScreenActivity : AppCompatActivity() {
         // 🔥 VERY IMPORTANT: accept BEFORE UI logic
         CallStateManager.acceptCall(applicationContext)
 
-        // optional: start ongoing notif early
-        CallNotificationService.startOngoing(
-            applicationContext,
-            intent.getStringExtra("display_name") ?: "Call",
-            false
-        )
+
     }
 
 
@@ -492,78 +603,72 @@ class CallScreenActivity : AppCompatActivity() {
         }
         showVideo(false)
         txtCallTimer.text = "Ringing…"
-        voiceCall = CallStateManager.currentCall
-        Log.d(TAG, "ActiveCall state: ${voiceCall?.state}")
+        Handler(Looper.getMainLooper()).postDelayed({
 
+            voiceCall = CallStateManager.currentCall
 
+            Log.d(TAG, "DELAYED ActiveCall state: ${voiceCall?.state}")
 
-        if (voiceCall == null) {
-            txtCallTimer.text = "Connecting..."
-            return
-        }
+            if (voiceCall == null) {
 
+                txtCallTimer.text = "Connecting..."
 
-        attachVoiceListener(voiceCall!!, object : VoiceCall.Listener {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    setupForPstnAudio()
+                }, 1000)
 
-            override fun onRinging(call: VoiceCall) {
-                runOnUiThread { txtCallTimer.text = "Ringing…" }
+                return@postDelayed
             }
 
-            override fun onConnected(call: VoiceCall) {
-                CallHolder.callEnded = false
-                CallHolder.isSpeakerOn = false
-                CallHolder.isMuted = false
-                setAudioMode(true)
-                val intent = Intent(CallNotificationService.ACTION_SYNC_UI)
-                intent.setPackage(packageName)
-                sendBroadcast(intent)
-                Log.d(TAG, "✅ Voice call connected")
+            attachVoiceListener(voiceCall!!, object : VoiceCall.Listener {
 
-                // 🔥 HARD MUTE — BOTH SDK + SYSTEM
-                try {
-
-                    Log.d("CallScreen", "🔇 Mic fully disabled")
-                } catch (e: Exception) {
-                    Log.e("CallScreen", "Mic mute failed", e)
+                override fun onRinging(call: VoiceCall) {
+                    runOnUiThread { txtCallTimer.text = "Ringing…" }
                 }
 
+                override fun onConnected(call: VoiceCall) {
 
+                    CallHolder.callEnded = false
+                    CallHolder.isSpeakerOn = false
+                    CallHolder.isMuted = false
 
+                    setAudioMode(true)
+                    setupBluetoothAudio()
 
-
-
-                runOnUiThread {
-                    checkIfCalleeAnswered { answered ->
-                        if (answered) {
-                            startTimerIfNeeded()
-
-
-                        }
+                    runOnUiThread {
+                        startTimerIfNeeded()
                     }
                 }
-            }
 
-            override fun onDisconnected(call: VoiceCall, error: CallException?) {
+                override fun onDisconnected(call: VoiceCall, error: CallException?) {
 
-
-                runOnUiThread {
-                    stopTimer()
-                    CallNotificationService.stopService(this@CallScreenActivity)
-                    finishCallGracefully()
+                    runOnUiThread {
+                        stopTimer()
+                        CallNotificationService.stopService(this@CallScreenActivity)
+                        releaseAudioResources()
+                        finishCallGracefully()
+                    }
                 }
-            }
 
-
-            override fun onConnectFailure(call: VoiceCall, error: CallException) {
-                runOnUiThread {
-                    Toast.makeText(this@CallScreenActivity, "Connect failed: ${error.message}", Toast.LENGTH_LONG).show()
-                    finish()
+                override fun onConnectFailure(call: VoiceCall, error: CallException) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@CallScreenActivity,
+                            "Connect failed: ${error.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        finish()
+                    }
                 }
-            }
 
-            override fun onReconnecting(call: VoiceCall, callException: CallException) {}
-            override fun onReconnected(call: VoiceCall) {}
-        })
+                override fun onReconnecting(call: VoiceCall, callException: CallException) {}
+                override fun onReconnected(call: VoiceCall) {}
+            })
+
+        }, 1000)
+
+
+
 
         // Poll state as an extra fallback (non-blocking)
         val handler = Handler(Looper.getMainLooper())
@@ -608,7 +713,7 @@ class CallScreenActivity : AppCompatActivity() {
         showVideo(true)
         txtCallTimer.text = "Ringing…"
         setAudioMode(true)
-
+        setupBluetoothAudio()
         videoCapturer = buildCamera2Capturer()
         localVideo = LocalVideoTrack.create(this, true, videoCapturer!!)
         localAudio = LocalAudioTrack.create(this, true)
@@ -667,18 +772,21 @@ class CallScreenActivity : AppCompatActivity() {
 
     // Timer & notification sync
     private fun startTimerIfNeeded() {
+
         if (timer != null) return
 
+        timer = object : CountDownTimer(Long.MAX_VALUE, 1000) {
+            override fun onTick(millisUntilFinished: Long) {
+                elapsed++
+                txtCallTimer.text = String.format("%02d:%02d", elapsed / 60, elapsed % 60)
+            }
 
-
-
-
-        setAudioMode(true)
-        updateSpeakerIcon()
+            override fun onFinish() {}
+        }.start()
 
         CallNotificationService.startOngoing(
             this,
-            txtCallerName.text.toString(),
+            cleanedNumber,
             mode == CallMode.APP_VIDEO
         )
     }
@@ -727,39 +835,84 @@ class CallScreenActivity : AppCompatActivity() {
     private fun toggleSpeaker() {
 
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
         am.mode = AudioManager.MODE_IN_COMMUNICATION
 
         CallHolder.isSpeakerOn = !CallHolder.isSpeakerOn
 
+        // ✅ API 31+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
 
-            val speakerDevice = am.availableCommunicationDevices.firstOrNull {
-                it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-            }
+            val bluetoothDevice =
+                am.availableCommunicationDevices.firstOrNull {
 
-            if (CallHolder.isSpeakerOn && speakerDevice != null) {
-                am.setCommunicationDevice(speakerDevice)
-            } else {
-                val earpiece = am.availableCommunicationDevices.firstOrNull {
-                    it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                 }
 
-                if (earpiece != null) {
-                    am.setCommunicationDevice(earpiece)
+            if (bluetoothDevice != null) {
+
+                am.setCommunicationDevice(bluetoothDevice)
+
+                Log.d(TAG, "🎧 Using Bluetooth device")
+
+            } else {
+
+                if (CallHolder.isSpeakerOn) {
+
+                    val speakerDevice =
+                        am.availableCommunicationDevices.firstOrNull {
+
+                            it.type ==
+                                    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        }
+
+                    speakerDevice?.let {
+                        am.setCommunicationDevice(it)
+                    }
+
                 } else {
-                    am.clearCommunicationDevice()
+
+                    val earpiece =
+                        am.availableCommunicationDevices.firstOrNull {
+
+                            it.type ==
+                                    android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                        }
+
+                    if (earpiece != null) {
+                        am.setCommunicationDevice(earpiece)
+                    } else {
+                        am.clearCommunicationDevice()
+                    }
                 }
             }
 
         } else {
+
+            // ✅ API 24–30 fallback
+
+            if (am.isBluetoothScoAvailableOffCall) {
+
+                try {
+                    am.startBluetoothSco()
+                    am.isBluetoothScoOn = true
+
+                    Log.d(TAG, "🎧 Bluetooth SCO enabled (legacy)")
+
+                } catch (e: Exception) {
+                    Log.e(TAG, "Bluetooth SCO failed: ${e.message}")
+                }
+            }
+
             am.isSpeakerphoneOn = CallHolder.isSpeakerOn
         }
 
         updateSpeakerIcon()
+
         val intent = Intent(CallNotificationService.ACTION_SYNC_UI)
         intent.setPackage(packageName)
         sendBroadcast(intent)
-
     }
 
 
@@ -803,8 +956,67 @@ class CallScreenActivity : AppCompatActivity() {
     private fun toggleVideo() {
         // If no video tracks yet -> enable camera and publish
         if (localVideo == null) {
-            if (!ensureCameraPermission()) {
-                Toast.makeText(this, "Camera permission required", Toast.LENGTH_SHORT).show()
+            if (
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "Microphone permission required",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.RECORD_AUDIO),
+                    REQ_PERMS
+                )
+
+                return
+            }
+            if (
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "Camera permission required",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.CAMERA),
+                    REQ_PERMS
+                )
+
+                return
+            }
+            if (
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "Camera permission required",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.CAMERA),
+                    REQ_PERMS
+                )
+
                 return
             }
             try {
@@ -991,74 +1203,36 @@ class CallScreenActivity : AppCompatActivity() {
         CallStateManager.isVideoCall = false
         CallStateManager.state = CallStateManager.State.IDLE
         try {
+// ✅ FINAL CLEAN VIDEO CLEANUP (WORKS ALL DEVICES)
+
 
             // ✅ STEP 1: Unpublish FIRST (IMPORTANT)
             try {
                 room?.localParticipant?.let { participant ->
                     localVideo?.let { participant.unpublishTrack(it) }
                     localAudio?.let { participant.unpublishTrack(it) }
-                }
+                }// ✅ FULL VIDEO CLEANUP (REQUIRED)
+
+                try {
+                    room?.disconnect()
+                    room = null
+                } catch (_: Exception) {}
+
+                try {
+                    localVideo?.release()
+                    localVideo = null
+                } catch (_: Exception) {}
+
+                try {
+                    localAudio?.release()
+                    localAudio = null
+                } catch (_: Exception) {}
+
+                try {
+                    videoCapturer?.stopCapture()
+                    videoCapturer = null
+                } catch (_: Exception) {}
             } catch (_: Exception) {}
-// 🔥 STEP 0: HARD STOP MEDIA FIRST (THIS IS WHAT YOU MISSED)
-            try {
-                Log.d("CALL_FIX", "🛑 Stopping local tracks")
-
-                // STEP 1: disable
-                localAudio?.enable(false)
-                localVideo?.enable(false)
-
-// STEP 2: unpublish
-                room?.localParticipant?.let {
-                    localVideo?.let { v -> it.unpublishTrack(v) }
-                    localAudio?.let { a -> it.unpublishTrack(a) }
-                }
-
-// STEP 3: disconnect
-                room?.disconnect()
-
-// STEP 4: release ONCE
-                localVideo?.release()
-                localAudio?.release()
-
-
-                localAudio = null
-                localVideo = null
-
-            } catch (e: Exception) {
-                Log.e("CALL_FIX", "Track stop failed: ${e.message}")
-            }
-            // ✅ STEP 2: Disconnect AFTER
-            try {
-                room?.disconnect()
-            } catch (_: Exception) {}
-
-            room = null
-
-            // ✅ STEP 3: Release tracks
-            try {
-                localVideo?.release()
-                localAudio?.release()
-            } catch (_: Exception) {}
-
-            localVideo = null
-            localAudio = null
-
-            // ✅ STEP 4: Stop & dispose camera (VERY IMPORTANT)
-            try {
-                Log.d("CALL_FIX", "📷 Stopping camera capturer")
-
-                (videoCapturer as? Camera2Capturer)?.let { capturer ->
-                    capturer.stopCapture()
-                    capturer.dispose()
-                }
-
-                videoCapturer = null
-
-            } catch (e: Exception) {
-                Log.e("CALL_FIX", "Camera stop failed: ${e.message}")
-            }
-
-            videoCapturer = null
 
             // ✅ STEP 5: Release VideoViews (FIX GREEN DOT)
             try {
@@ -1144,6 +1318,7 @@ class CallScreenActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Log.e("CALL_FIX", "Audio hard reset failed: ${e.message}")
         }
+
     }
 
     private val videoEndReceiver = object : BroadcastReceiver() {
@@ -1176,7 +1351,7 @@ class CallScreenActivity : AppCompatActivity() {
                 put("toIdentity", toDigits)
             }
             val body = payload.toString().toRequestBody("application/json".toMediaType())
-            val req = Request.Builder().url("$BACKEND_BASE_URL/end-call").post(body).build()
+            val req = Request.Builder().url("${NetworkConfig.BASE_URL}/end-call").post(body).build()
             OkHttpClient().newCall(req).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) { Log.w(TAG, "END_CALL notify failed: ${e.message}") }
                 override fun onResponse(call: Call, response: Response) { response.close(); Log.d(TAG, "END_CALL notified: ${response.code}") }
@@ -1198,7 +1373,7 @@ class CallScreenActivity : AppCompatActivity() {
     private fun checkIfCalleeAnswered(callback: (Boolean) -> Unit) {
         try {
             val myId = prefs.getString("identity", "") ?: ""
-            val url = "$BACKEND_BASE_URL/check-answer?caller=${myId.replace("[^0-9]".toRegex(), "")}"
+            val url = "${NetworkConfig.BASE_URL}/check-answer?caller=${myId.replace("[^0-9]".toRegex(), "")}"
             OkHttpClient().newCall(Request.Builder().url(url).get().build()).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     Log.w(TAG, "checkIfCalleeAnswered failed: ${e.message}")

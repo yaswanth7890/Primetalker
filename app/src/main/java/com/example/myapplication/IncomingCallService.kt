@@ -1,4 +1,5 @@
 package com.example.myapplication
+import com.primetalker.app.R
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -10,16 +11,21 @@ import android.graphics.Color
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.core.app.NotificationCompat
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class IncomingCallService : Service() {
 
     private var ringtone: MediaPlayer? = null
     private var vibrator: Vibrator? = null
-
+    private var timeoutRunnable: Runnable? = null
+    private val timeoutHandler = Handler(Looper.getMainLooper())
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -33,8 +39,26 @@ class IncomingCallService : Service() {
         val isVideo = intent?.getBooleanExtra("kind", false) ?: false
 
         // 🔥 MUST start foreground immediately (Android 12+ requirement)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForeground(9002, buildNotification(caller, isVideo))
+        try {
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
+                startForeground(
+                    9002,
+                    buildNotification(caller, isVideo)
+                )
+            }
+
+        } catch (e: Exception) {
+
+            android.util.Log.e(
+                "IncomingCallService",
+                "Foreground blocked: ${e.message}"
+            )
+
+            stopSelf()
+
+            return START_NOT_STICKY
         }
 
         if (CallStateManager.state != CallStateManager.State.INCOMING){
@@ -42,19 +66,62 @@ class IncomingCallService : Service() {
             return START_NOT_STICKY
         }
 
+
+
+        if (CallStateManager.isCallEnded) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         startRingtone()
         startVibration()
 
+// ⏱️ AUTO END CALL AFTER 30s IF NOT ANSWERED
+        timeoutRunnable = Runnable {
+
+            if (CallStateManager.state == CallStateManager.State.INCOMING &&
+                CallStateManager.currentCall == null &&
+                !CallStateManager.isCallEnded) {
+
+                android.util.Log.e("CALL_TIMEOUT", "❌ Missed call → auto ending")
+
+                CallStateManager.endCall(this)
+                notifyBackendEndCallSafely()
+                val i = Intent("ACTION_FORCE_END_CALL").apply {
+                    putExtra("reason", "timeout")
+                    `package` = packageName
+                }
+
+                // 🔥 1. Cancel notifications immediately
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(9999)   // incoming call
+                nm.cancel(9002)   // service notification
+
+// 🔥 2. Send broadcast FIRST
+                sendBroadcast(i)
+
+// 🔥 3. Stop service
+                stopSelf()
+
+            }
+        }
+
+        timeoutHandler.postDelayed(timeoutRunnable!!, 30000)
+
+        // 🛑 Safety: cancel timeout if state changes
+        if (CallStateManager.state != CallStateManager.State.INCOMING) {
+            timeoutHandler.removeCallbacksAndMessages(null)
+        }
         return START_STICKY
     }
 
     private fun buildNotification(caller: String, isVideo: Boolean): Notification {
+
         return NotificationCompat.Builder(this, "incoming_call_channel")
             .setSmallIcon(R.drawable.call_img)
-            .setContentTitle(if (isVideo) "Incoming Video Call" else "Incoming Voice Call")
-            .setContentText(caller)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentTitle("")
+            .setContentText("")
+            .setSilent(true)
             .setOngoing(true)
             .build()
     }
@@ -76,6 +143,7 @@ class IncomingCallService : Service() {
             nm.createNotificationChannel(ch)
         }
     }
+
 
     private fun startRingtone() {
         try {
@@ -108,9 +176,47 @@ class IncomingCallService : Service() {
         }
     }
 
+
+    private fun notifyBackendEndCallSafely() {
+        try {
+            val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
+            val identity = prefs.getString("identity", "") ?: ""
+
+
+            val fromIdentity = prefs.getString("identity", "") ?: ""
+            val toIdentity = CallStateManager.caller ?: ""
+
+            val json = org.json.JSONObject().apply {
+                put("fromIdentity", fromIdentity)
+                put("toIdentity", toIdentity)
+            }
+
+            val client = okhttp3.OkHttpClient()
+            val body = json.toString()
+                .toRequestBody("application/json".toMediaType())
+
+            val request = okhttp3.Request.Builder()
+                .url("${NetworkConfig.BASE_URL}/end-call")
+                .post(body)
+                .build()
+
+            client.newCall(request).enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    response.close()
+                }
+            })
+
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         try { ringtone?.stop(); ringtone?.release() } catch (_: Exception) {}
         try { vibrator?.cancel() } catch (_: Exception) {}
+        timeoutHandler.removeCallbacksAndMessages(null)
+        timeoutRunnable?.let {
+            timeoutHandler.removeCallbacks(it)
+        }
         super.onDestroy()
     }
 

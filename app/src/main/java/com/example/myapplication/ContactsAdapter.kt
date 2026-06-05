@@ -1,4 +1,5 @@
 package com.example.myapplication
+import com.primetalker.app.R
 
 import android.view.LayoutInflater
 import android.view.View
@@ -6,13 +7,15 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
-import kotlin.random.Random
+
 
 class ContactsAdapter(
     private var items: List<String>,
     private val onAudioClick: (String) -> Unit,
     private val onVideoClick: (String) -> Unit,
-    private val onDeleteClick: (String) -> Unit
+    private val onDeleteClick: (String) -> Unit,
+    private val onItemClick: (String) -> Unit,
+    private val showCallIcons: Boolean = true
 ) : RecyclerView.Adapter<ContactsAdapter.ContactViewHolder>() {
 
 
@@ -33,11 +36,17 @@ class ContactsAdapter(
 
 
     override fun onBindViewHolder(holder: ContactViewHolder, position: Int) {
-
+// ✅ RESET EVERYTHING (fix RecyclerView reuse bug)
+        holder.name.setTypeface(null, android.graphics.Typeface.NORMAL)
+        holder.name.setTextColor(android.graphics.Color.parseColor("#000000"))
+        holder.name.textSize = 16f
         val item = items[position]
 
         if (item == "No calls yet" || item == "No contact found") {
             holder.name.text = item
+            holder.name.setTextColor(android.graphics.Color.parseColor("#999999"))
+            holder.name.textSize = 14f
+            holder.name.setTypeface(null, android.graphics.Typeface.NORMAL) // ✅ RESET
             holder.details.visibility = View.GONE
             holder.direction.visibility = View.GONE
             holder.btnAudio.visibility = View.GONE
@@ -49,38 +58,34 @@ class ContactsAdapter(
         val parts = item.split('|')
 
         if (parts.size == 3 && parts[2] == "contact") {
-
+// 🔥 Highlight contact search results
+            holder.name.setTextColor(android.graphics.Color.parseColor("#1976D2"))
+            holder.details.setTextColor(android.graphics.Color.parseColor("#555555"))
             val name = parts[0]
             val number = parts[1]
 
             holder.name.text = name
+            holder.name.setTypeface(null, android.graphics.Typeface.BOLD)
             holder.details.visibility = View.VISIBLE
             holder.details.text = number
             holder.direction.visibility = View.GONE
 
-            holder.btnAudio.visibility = View.VISIBLE
-            holder.btnVideo.visibility = View.VISIBLE
-
-            holder.btnAudio.setOnClickListener {
-                onAudioClick(number)
+            if (showCallIcons) {
+                holder.btnAudio.visibility = View.VISIBLE
+                holder.btnVideo.visibility = View.VISIBLE
+            } else {
+                holder.btnAudio.visibility = View.GONE
+                holder.btnVideo.visibility = View.GONE
             }
 
-            holder.btnVideo.setOnClickListener {
-                onVideoClick(number)
+            if (showCallIcons) {
+                holder.btnAudio.setOnClickListener { onAudioClick(number) }
+                holder.btnVideo.setOnClickListener { onVideoClick(number) }
             }
             holder.itemView.setOnClickListener {
-
-                val context = holder.itemView.context
-
-                val intent = android.content.Intent(
-                    context,
-                    ChatActivity::class.java
-                )
-
-                intent.putExtra("peer_identity", number)
-
-                context.startActivity(intent)
+                onItemClick(number)
             }
+
             return
         }
 
@@ -93,6 +98,7 @@ class ContactsAdapter(
         val direction = parts[4]
 
         holder.name.text = displayName
+        holder.name.setTypeface(null, android.graphics.Typeface.BOLD)
 
         holder.details.visibility = View.VISIBLE
         holder.details.text =

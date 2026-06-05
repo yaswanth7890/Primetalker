@@ -11,7 +11,7 @@ import android.telecom.CallException
 
 
 class CallActionReceiver : BroadcastReceiver() {
-
+    //Handles notification button clicks
     companion object {
         private const val TAG = "CallActionReceiver"
     }

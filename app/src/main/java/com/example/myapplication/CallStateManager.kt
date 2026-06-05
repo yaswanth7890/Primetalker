@@ -1,5 +1,5 @@
 package com.example.myapplication
-
+import com.primetalker.app.R
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -23,7 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 object CallStateManager {
 
     private const val TAG = "CallStateManager"
-
+    var lastCallEndTime: Long = 0
     enum class State {
         IDLE,
         INCOMING,
@@ -49,18 +49,35 @@ object CallStateManager {
     var isVideoCall: Boolean = false
     var isCallEnded = false
     var localAudioTrack: LocalAudioTrack? = null
+
     fun setOutgoing(call: Call) {
         currentCall = call
         state = State.OUTGOING
     }
     // ---------------- INCOMING ----------------
     fun onIncomingInvite(context: Context, callInvite: CallInvite) {
+        // 🚫 BLOCK if call already ended locally
+        if (isCallEnded && state != State.IDLE) {
+            Log.e("CALL_FIX", "🚫 Ignoring invite — call already ended")
+            callInvite.reject(context)
+            return
+        }
+        val now = System.currentTimeMillis()
 
+// 🚫 BLOCK delayed / stale invites (CRITICAL FIX)
+        if (now - lastCallEndTime < 1000) {
+            Log.e("CALL_FIX", "🚫 Ignoring stale Twilio CallInvite")
+            callInvite.reject(context)   // 🔥 VERY IMPORTANT
+            return
+        }
         Log.d("CallStateManager", "📞 Incoming invite received")
 
-        // 🔥 If already in call → reject
-        if (state != State.IDLE) {
-            Log.d("CallStateManager", "Already in call → rejecting")
+        // ✅ Only reject if actively in call
+        if (state == State.CONNECTED ||
+            state == State.OUTGOING ||
+            state == State.VIDEO_CONNECTED) {
+
+            Log.d("CallStateManager", "Busy → rejecting")
             callInvite.reject(context)
             return
         }
@@ -68,6 +85,26 @@ object CallStateManager {
         // ✅ Store invite
         currentInvite = callInvite
         IncomingCallHolder.invite = callInvite
+        // 🔥 BACKUP INVITE INSIDE SERVICE FOR NOTIFICATION ACCEPT
+        try {
+
+            val storeIntent = Intent(context, CallNotificationService::class.java).apply {
+
+                action = CallNotificationService.ACTION_STORE_INVITE
+
+                putExtra("invite", callInvite)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(storeIntent)
+            } else {
+                context.startService(storeIntent)
+            }
+
+        } catch (e: Exception) {
+
+            Log.e(TAG, "Failed to backup invite: ${e.message}")
+        }
 
 // 🔥 ALWAYS USE FCM / BACKEND VALUE
 
@@ -112,6 +149,11 @@ object CallStateManager {
 
         caller = formattedNumber
 
+// 🔥 IMPORTANT
+        isVideoCall =
+            videoRoom != null ||
+                    videoToken != null
+
         continueIncomingFlow(context)
         return
 
@@ -153,6 +195,7 @@ object CallStateManager {
 // Accept Intent
         val acceptIntent = Intent(context, CallNotificationService::class.java).apply {
             action = CallNotificationService.ACTION_ACCEPT
+            putExtra("isVideo", isVideoCall)
         }
         val acceptPI = PendingIntent.getService(
             context, 1001, acceptIntent,
@@ -162,6 +205,7 @@ object CallStateManager {
 // Reject Intent
         val rejectIntent = Intent(context, CallNotificationService::class.java).apply {
             action = CallNotificationService.ACTION_REJECT
+            putExtra("isVideo", isVideoCall)
         }
         val rejectPI = PendingIntent.getService(
             context, 1002, rejectIntent,
@@ -235,6 +279,8 @@ object CallStateManager {
                 PhoneUtils.formatInternational(caller!!)
             }
 
+
+
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "incoming_call_channel"
 
@@ -252,15 +298,40 @@ object CallStateManager {
             nm.createNotificationChannel(ch)
         }
 
-        val acceptIntent = Intent(context, CallScreenActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-            action = "ACTION_ACCEPT_FROM_NOTIFICATION"
-            putExtra("call_mode", "PSTN_AUDIO")
-            putExtra("display_name", caller)
-        }
+        val acceptIntent =
+            if (isVideoCall) {
+
+                Intent(context, IncomingCallActivity::class.java).apply {
+
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+
+                    putExtra("incoming_type", "VIDEO")
+                    putExtra("from", caller ?: "")
+                    putExtra("room", videoRoom ?: "")
+
+                    // 🔥 THIS IS THE IMPORTANT FIX
+                    action = Intent.ACTION_VIEW
+                }
+
+            } else {
+
+                Intent(context, CallScreenActivity::class.java).apply {
+
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
+
+                    action = "ACTION_ACCEPT_FROM_NOTIFICATION"
+
+                    putExtra("call_mode", "PSTN_AUDIO")
+                    putExtra("display_name", caller)
+                }
+            }
 
         val acceptPI = PendingIntent.getActivity(
             context,
@@ -277,17 +348,29 @@ object CallStateManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val openIntent = Intent(context, IncomingCallActivity::class.java).apply {
+        val intent = Intent(context, IncomingCallActivity::class.java).apply {
+
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
+
             putExtra("from", caller ?: "")
-            putExtra("incoming_type", "VOICE")
+
+            putExtra(
+                "incoming_type",
+                if (isVideoCall) "VIDEO" else "VOICE"
+            )
+
+            if (isVideoCall) {
+                putExtra("room", videoRoom ?: "")
+            }
         }
         val openPI = PendingIntent.getActivity(
-            context, 1003, openIntent,
+            context,
+            1003,
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -317,14 +400,28 @@ object CallStateManager {
                 context.startService(ringIntent)
         } catch (_: Exception) {}
 
-        val intent = Intent(context, IncomingCallActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra("from", caller ?: "")
-            putExtra("incoming_type", "VOICE")
-        }
-        val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+
+
+        val keyguardManager =
+            context.getSystemService(Context.KEYGUARD_SERVICE)
+                    as android.app.KeyguardManager
 
         val isLocked = keyguardManager.isKeyguardLocked
+
+        if (AppVisibility.isForeground(context) && !isLocked) {
+
+            try {
+
+                context.startActivity(intent)
+
+                Log.d("CALL_UI", "✅ IncomingCallActivity opened directly")
+
+            } catch (e: Exception) {
+
+                Log.e("CALL_UI", "❌ Failed to open IncomingCallActivity: ${e.message}")
+            }
+        }
+
 
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val isAppForeground = activityManager.runningAppProcesses?.any {
@@ -340,12 +437,7 @@ object CallStateManager {
         )
         wl.acquire(3000)
 
-// 🔥 FORCE OPEN INCOMING UI (THIS WAS MISSING)
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Log.e("CALL_UI", "Failed to open IncomingCallActivity: ${e.message}")
-        }
+
     }
 
     // ---------------- ACCEPT ----------------
@@ -383,23 +475,7 @@ object CallStateManager {
                 } catch (_: Exception) {}
 
 
-// 🔥 OPEN CALL SCREEN (THIS IS MISSING)
-                val intent = Intent(context, CallScreenActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    )
-                    putExtra("display_name", caller)
-                    putExtra("call_mode", "PSTN_AUDIO")
-                    putExtra("start_timer_now", true)
-                }
-
-                try {
-                    context.startActivity(intent)
-                } catch (e: Exception) {
-                    Log.e("CallStateManager", "Failed to open CallScreen: ${e.message}")
-                }
+//
 
 
 
@@ -423,9 +499,21 @@ object CallStateManager {
             }
 
             override fun onDisconnected(call: Call, e: CallException?) {
-                Log.d(TAG, "Call disconnected callback")
 
-                endCall(context)
+                Log.d(TAG, "Remote disconnected")
+
+                cleanup()
+
+                try {
+
+                    val i = Intent("ACTION_FORCE_END_CALL").apply {
+                        putExtra("reason", "remote_disconnect")
+                        `package` = context.packageName
+                    }
+
+                    context.sendBroadcast(i)
+
+                } catch (_: Exception) {}
             }
 
             override fun onConnectFailure(call: Call, e: CallException) {
@@ -451,66 +539,74 @@ object CallStateManager {
 
     // ---------------- END ----------------
     fun endCall(context: Context) {
+
+        if (isCallEnded) {
+            Log.d(TAG, "⚠️ Already ended, skipping")
+            return
+        }
+
+
+
         isCallEnded = true
-        Log.d(TAG, "🔥 GLOBAL END CALL")
+        lastCallEndTime = System.currentTimeMillis()
+        Log.d(TAG, "🔥 FORCE END CALL")
 
-        try { currentCall?.disconnect() } catch (_: Exception) {}
-        try { currentInvite?.reject(context) } catch (_: Exception) {}
-
-        // 🔥 NOTIFY OTHER DEVICE FIRST (VERY IMPORTANT)
         try {
-            notifyEndCallToServer(context)
-        } catch (e: Exception) {
-            Log.e(TAG, "END notify failed: ${e.message}")
-        }
-// 🔥 ALWAYS notify backend (even if UI not alive)
-        try {
-            notifyEndCallToServer(context)
-        } catch (e: Exception) {
-            Log.e(TAG, "Backend END failed: ${e.message}")
-        }
-// 🔥 THEN RESET STATE
-        cleanup()
-
-        // 🔥 HANDLE VIDEO CALL PROPERLY
-        if (isVideoCall) {
-
-            Log.d(TAG, "🎥 Ending VIDEO call properly")
-
-            // Notify UI to clean video resources
-            context.sendBroadcast(Intent("ACTION_END_VIDEO_CALL").apply {
-                `package` = context.packageName
-            })
-        }
-
-        // 🔥 STOP SERVICES
-        try {
-            context.stopService(Intent(context, CallNotificationService::class.java))
+            currentCall?.disconnect()
         } catch (_: Exception) {}
 
         try {
+            currentInvite?.reject(context)
+        } catch (_: Exception) {}
+
+        try {
+            val i = Intent("ACTION_FORCE_END_CALL").apply {
+                putExtra("reason", "local_end")
+                `package` = context.packageName
+            }
+            context.sendBroadcast(i)
+        } catch (_: Exception) {}
+
+        currentCall = null
+        currentInvite = null
+
+        try {
+            localAudioTrack?.release()
+            localAudioTrack = null
+        } catch (_: Exception) {}
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(9999)
+        nm.cancel(9001)
+        nm.cancel(9002)
+
+        try {
+            context.stopService(Intent(context, CallNotificationService::class.java))
             context.stopService(Intent(context, IncomingCallService::class.java))
         } catch (_: Exception) {}
 
-        // 🔥 REMOVE ALL NOTIFICATIONS
+        // 🔥 notify backend ONCE
         try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(9999) // incoming
-            nm.cancel(9001) // ongoing
+            notifyEndCallToServer(context)
         } catch (_: Exception) {}
 
-        // 🔥 CLOSE ALL UI
-        context.sendBroadcast(Intent("ACTION_FORCE_END_CALL").apply {
-            `package` = context.packageName
-        })
+        state = State.IDLE
 
         Log.d(TAG, "✅ CALL FULLY TERMINATED")
+
+        Handler(Looper.getMainLooper()).postDelayed({
+
+            cleanup()
+
+            isCallEnded = false
+
+        }, 1500)
     }
 
 
     fun startOutgoingVideo(context: Context, room: String, token: String, peer: String) {
-        if (state != State.IDLE) {
-            Log.e(TAG, "❌ Cannot start video — already in call")
+        if (state != State.IDLE || isCallEnded) {
+            Log.e("CALL_FIX", "🚫 Already ended/busy → ignoring video start")
             return
         }
         Log.d("CallStateManager", "🎥 Starting video call")
@@ -551,7 +647,9 @@ object CallStateManager {
         videoRoom = null
         videoToken = null
         isVideoCall = false
-        isCallEnded = false
+
+        videoRoom = null
+        lastCallEndTime = System.currentTimeMillis()
         Log.d("CallStateManager", "🔄 Reset to IDLE")
     }
 
@@ -584,7 +682,7 @@ object CallStateManager {
                 .toRequestBody("application/json".toMediaType())
 
             val req = okhttp3.Request.Builder()
-                .url("https://nodical-earlie-unyieldingly.ngrok-free.dev/end-call")
+                .url("${NetworkConfig.BASE_URL}/end-call")
                 .post(body)
                 .build()
 

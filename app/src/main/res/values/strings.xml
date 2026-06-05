@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">My Application</string>
+    <string name="app_name">PrimeTalker</string>
     <string name="select_your_language">Select your language</string>
     <string name="select_other_language">Select other person language</string>
 

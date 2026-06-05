@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import com.example.myapplication.db.DbProvider
 import com.google.firebase.messaging.FirebaseMessaging
 import com.twilio.voice.LogLevel
@@ -19,7 +20,7 @@ import androidx.work.*
 import java.util.concurrent.TimeUnit
 class VoiceApp : Application() {
 
-    private val BASE_URL = "https://nodical-earlie-unyieldingly.ngrok-free.dev"
+
 
 
     private val registering = AtomicBoolean(false)
@@ -86,8 +87,19 @@ class VoiceApp : Application() {
 
     }
 
-    fun registerTwilioVoice(rawIdentity: String, onDone: ((Boolean) -> Unit)? = null) {
+    private fun isInternetAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val capabilities = cm.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
+    fun registerTwilioVoice(rawIdentity: String, onDone: ((Boolean) -> Unit)? = null) {
+        if (!isInternetAvailable()) {
+            Log.w("VoiceApp", "⚠️ No internet, skipping Twilio registration")
+            onDone?.invoke(false)
+            return
+        }
         val identity = rawIdentity.replace("\\D".toRegex(), "")
 
         // BLOCK duplicate attempts
@@ -108,66 +120,132 @@ class VoiceApp : Application() {
         val prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
         val client = OkHttpClient()
 
-        val url = "$BASE_URL/voice-token?identity=$identity"
+        val url = "${NetworkConfig.BASE_URL}/voice-token?identity=$identity"
 
         client.newCall(Request.Builder().url(url).get().build())
             .enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    Log.e("VoiceApp", "❌ Fetch token failed: ${e.message}")
+                    Log.e("VoiceApp", "❌ Backend down")
+
+                    isTwilioReady = false
+
+                    Handler(Looper.getMainLooper()).post {
+
+                        if (AppVisibility.isForeground(this@VoiceApp)) {
+
+                            Toast.makeText(
+                                this@VoiceApp,
+                                "Server offline - Calls disabled",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+
                     registering.set(false)
                     onDone?.invoke(false)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    val token = JSONObject(response.body?.string().orEmpty()).optString("token")
-                    if (token.isBlank()) {
-                        Log.e("VoiceApp", "❌ Invalid token")
+
+                    val bodyString = response.body?.string().orEmpty()
+
+                    // 🔥 IMPORTANT: Check response validity
+                    if (!response.isSuccessful || !bodyString.trim().startsWith("{")) {
+
+                        Log.e("VoiceApp", "❌ Invalid backend response (server down)")
+
+                        isTwilioReady = false
+
+                        Handler(Looper.getMainLooper()).post {
+
+                            if (AppVisibility.isForeground(this@VoiceApp)) {
+
+                                Toast.makeText(
+                                    this@VoiceApp,
+                                    "Server offline - Calls disabled",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+
                         registering.set(false)
                         onDone?.invoke(false)
                         return
                     }
 
-                    FirebaseMessaging.getInstance().token.addOnSuccessListener { fcm ->
+                    try {
+                        val token = JSONObject(bodyString).optString("token")
 
-                        // Prevent duplicate register with same identity + FCM
-                        if (lastIdentity == identity && lastFCM == fcm) {
-                            Log.d("VoiceApp", "🔁 Already registered same identity+FCM — skip")
+                        if (token.isBlank()) {
+                            Log.e("VoiceApp", "❌ Empty token")
                             registering.set(false)
-                            onDone?.invoke(true)
-                            return@addOnSuccessListener
+                            onDone?.invoke(false)
+                            return
                         }
 
-                        Voice.register(
-                            token,
-                            Voice.RegistrationChannel.FCM,
-                            fcm,
-                            object : RegistrationListener {
-                                override fun onRegistered(accessToken: String, fcmToken: String) {
-                                    Log.d("VoiceApp", "✅ Twilio Registered OK for $identity")
-                                    currentToken = accessToken   // ADD THIS 🔥
+                        FirebaseMessaging.getInstance().token.addOnSuccessListener { fcm ->
 
-
-                                    lastIdentity = identity
-                                    lastFCM = fcm
-
-                                    prefs.edit()
-                                        .putString(PREF_ACCESS_TOKEN, accessToken)
-                                        .putString("identity", identity)
-                                        .putString("twilio_identity", identity)
-                                        .apply()
-                                    isTwilioReady = true
-
-                                    registering.set(false)
-                                    onDone?.invoke(true)
-                                }
-
-                                override fun onError(error: RegistrationException, accessToken: String, fcmToken: String) {
-                                    Log.e("VoiceApp", "❌ Twilio Registration failed: ${error.message}")
-                                    registering.set(false)
-                                    onDone?.invoke(false)
-                                }
+                            if (lastIdentity == identity && lastFCM == fcm) {
+                                Log.d("VoiceApp", "🔁 Already registered")
+                                registering.set(false)
+                                onDone?.invoke(true)
+                                return@addOnSuccessListener
                             }
-                        )
+
+                            Voice.register(
+                                token,
+                                Voice.RegistrationChannel.FCM,
+                                fcm,
+                                object : RegistrationListener {
+
+                                    override fun onRegistered(accessToken: String, fcmToken: String) {
+                                        Log.d("VoiceApp", "✅ Twilio Registered")
+
+                                        currentToken = accessToken
+                                        lastIdentity = identity
+                                        lastFCM = fcm
+
+                                        prefs.edit()
+                                            .putString(PREF_ACCESS_TOKEN, accessToken)
+                                            .apply()
+
+                                        isTwilioReady = true
+                                        registering.set(false)
+                                        onDone?.invoke(true)
+                                    }
+
+                                    override fun onError(
+                                        error: RegistrationException,
+                                        accessToken: String,
+                                        fcmToken: String
+                                    ) {
+                                        Log.e("VoiceApp", "❌ Twilio failed: ${error.message}")
+                                        registering.set(false)
+                                        onDone?.invoke(false)
+                                    }
+                                }
+                            )
+                        }
+
+                    } catch (e: Exception) {
+                        Log.e("VoiceApp", "❌ JSON parse failed")
+
+                        isTwilioReady = false
+
+                        Handler(Looper.getMainLooper()).post {
+
+                            if (AppVisibility.isForeground(this@VoiceApp)) {
+
+                                Toast.makeText(
+                                    this@VoiceApp,
+                                    "Server offline - Calls disabled",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+
+                        registering.set(false)
+                        onDone?.invoke(false)
                     }
                 }
             })

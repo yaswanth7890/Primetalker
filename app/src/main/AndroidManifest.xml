@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    package="com.example.myapplication">
+    >
 
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -19,6 +19,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
 
+
     <uses-permission android:name="android.permission.VIBRATE" />
 
 
@@ -35,7 +36,7 @@
 
     <application
 
-        android:name=".VoiceApp"
+        android:name="com.example.myapplication.VoiceApp"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="true"
@@ -44,10 +45,18 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
+        <receiver
+            android:name="com.example.myapplication.NetworkReceiver"
+            android:exported="false">
 
+            <intent-filter>
+                <action android:name="android.net.conn.CONNECTIVITY_CHANGE"/>
+            </intent-filter>
+
+        </receiver>
 
         <service
-            android:name=".CallForegroundService"
+            android:name="com.example.myapplication.CallForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
@@ -55,7 +64,7 @@
 
 
         <service
-            android:name=".MyFirebaseMessagingService"
+            android:name="com.example.myapplication.MyFirebaseMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
@@ -63,7 +72,7 @@
         </service>
 
         <service
-            android:name=".CallNotificationService"
+            android:name="com.example.myapplication.CallNotificationService"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="microphone"
@@ -72,7 +81,7 @@
 
 
         <receiver
-            android:name=".CallActionReceiver"
+            android:name="com.example.myapplication.CallActionReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.example.myapplication.ACTION_ACCEPT" />
@@ -85,7 +94,7 @@
 
 
         <service
-            android:name=".IncomingCallService"
+            android:name="com.example.myapplication.IncomingCallService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
@@ -93,7 +102,7 @@
 
 
         <activity
-            android:name=".IncomingCallActivity"
+            android:name="com.example.myapplication.IncomingCallActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:showWhenLocked="true"
@@ -106,7 +115,7 @@
 
 
         <receiver
-            android:name=".EndCallReceiver"
+            android:name="com.example.myapplication.EndCallReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="ACTION_FORCE_END_CALL" />
@@ -116,7 +125,7 @@
 
 
         <activity
-            android:name=".CallScreenActivity"
+            android:name="com.example.myapplication.CallScreenActivity"
             android:exported="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
@@ -129,22 +138,22 @@
 
 
         <!-- Call activities -->
-        <activity android:name=".CallActivity" />
+        <activity android:name="com.example.myapplication.CallActivity" />
 
-        <activity android:name=".SettingsActivity" />
+        <activity android:name="com.example.myapplication.SettingsActivity" />
 
-        <activity android:name=".ChatActivity" />
-        <activity android:name=".ChatListActivity" />
+        <activity android:name="com.example.myapplication.ChatActivity" />
+        <activity android:name="com.example.myapplication.ChatListActivity" />
 
 
 
 
         <!-- MainActivity -->
-        <activity android:name=".MainActivity" />
+        <activity android:name="com.example.myapplication.MainActivity" />
 
         <!-- LoginActivity: launcher -->
         <activity
-            android:name=".LoginActivity"
+            android:name="com.example.myapplication.LoginActivity"
             android:exported="true"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>

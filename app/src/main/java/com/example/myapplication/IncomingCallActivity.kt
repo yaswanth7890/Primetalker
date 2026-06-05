@@ -1,4 +1,5 @@
 package com.example.myapplication
+import com.primetalker.app.R
 
 import android.Manifest
 import android.app.KeyguardManager
@@ -27,6 +28,7 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 
 
 class IncomingCallActivity : AppCompatActivity() {
@@ -40,7 +42,7 @@ class IncomingCallActivity : AppCompatActivity() {
     private var ringtonePlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var isAnswering = false
-    private val BASE_URL = "https://nodical-earlie-unyieldingly.ngrok-free.dev"
+
 
     private val PERMISSIONS_REQUEST_CODE = 123
     private val REQUIRED_PERMISSIONS = arrayOf(
@@ -48,10 +50,16 @@ class IncomingCallActivity : AppCompatActivity() {
         Manifest.permission.MODIFY_AUDIO_SETTINGS,
         Manifest.permission.CAMERA
     )
-
+    private val forceEndReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            finish()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_incoming_call)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -97,14 +105,29 @@ class IncomingCallActivity : AppCompatActivity() {
 
         val number = CallStateManager.caller ?: "Unknown"
 
-        val contactName = PhoneUtils.getContactName(this, number)
+        val cleanedNumber =
+            PhoneUtils.sanitizePhoneNumber(number)
+
+        val formattedNumber =
+            PhoneUtils.formatInternational(cleanedNumber)
+
+        val contactName =
+            PhoneUtils.getContactName(this, cleanedNumber)
+
+// Older phones sometimes return the number itself as contact name
+        val isRealContact =
+            !contactName.isNullOrBlank() &&
+                    !contactName.matches(Regex("[+0-9\\s-]+"))
 
         txtCallerNumber.text =
-            if (!contactName.isNullOrEmpty())
-                "$contactName\n${PhoneUtils.formatInternational(number)}"
-            else
-                PhoneUtils.formatInternational(number)
+            if (isRealContact) {
 
+                "$contactName\n$formattedNumber"
+
+            } else {
+
+                formattedNumber
+            }
 
         txtCallType.text = if (type == "VIDEO") "Video Call" else "Audio Call"
 
@@ -112,7 +135,7 @@ class IncomingCallActivity : AppCompatActivity() {
 
         // ---------------- Reject Call ----------------
         btnRejectCall.setOnClickListener {
-
+            stopService(Intent(this, IncomingCallService::class.java))
             // 🔥 END CALL EVERYWHERE
             CallStateManager.endCall(this)
 
@@ -121,20 +144,56 @@ class IncomingCallActivity : AppCompatActivity() {
 
         // ---------------- Accept Call ----------------
         btnAcceptCall.setOnClickListener {
+            if (!hasAllPermissionsGranted()) {
 
+                Toast.makeText(
+                    this,
+                    "Camera and microphone permissions are required",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                checkAndRequestPermissions()
+
+                return@setOnClickListener
+            }
+            CallStateManager.isCallEnded = false // reset safety
             // 🔥 STOP RING SERVICE IMMEDIATELY
             try {
                 stopService(Intent(this, IncomingCallService::class.java))
+                sendBroadcast(Intent("STOP_INCOMING_RING").apply {
+                    `package` = packageName
+                })
             } catch (_: Exception) {}
 
             val type = intent.getStringExtra("incoming_type") ?: "VOICE"
             val from = intent.getStringExtra("from") ?: ""
             val room = intent.getStringExtra("room")
-
             if (type == "VIDEO") {
+
                 handleVideoAccept(from, room)
+
             } else {
+
                 CallStateManager.acceptCall(this)
+
+                val callIntent = Intent(this, CallScreenActivity::class.java).apply {
+
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+
+                    putExtra("call_mode", CallMode.PSTN_AUDIO.name)
+
+                    putExtra(
+                        "display_name",
+                        CallStateManager.caller ?: from
+                    )
+                }
+
+                startActivity(callIntent)
+
                 finish()
             }
         }
@@ -145,8 +204,43 @@ class IncomingCallActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            forceEndReceiver,
+            IntentFilter("ACTION_FORCE_END_CALL"),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == PERMISSIONS_REQUEST_CODE) {
+
+            if (
+                grantResults.isEmpty() ||
+                grantResults.any {
+                    it != PackageManager.PERMISSION_GRANTED
+                }
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "Permissions required to answer calls",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
 
 
@@ -173,7 +267,7 @@ class IncomingCallActivity : AppCompatActivity() {
             put("room", room)
         }
 
-        httpPost("$BASE_URL/video-token", payload) { ok, json, err ->
+        httpPost("${NetworkConfig.BASE_URL}/video-token", payload) { ok, json, err ->
             if (!ok) {
                 runOnUiThread {
                     Toast.makeText(this, "Token fetch failed: $err", Toast.LENGTH_LONG).show()
@@ -249,7 +343,7 @@ class IncomingCallActivity : AppCompatActivity() {
 
 
             val body = payload.toString().toRequestBody("application/json".toMediaType())
-            val req = Request.Builder().url("$BASE_URL/end-call").post(body).build()
+            val req = Request.Builder().url("${NetworkConfig.BASE_URL}/end-call").post(body).build()
 
             OkHttpClient().newCall(req).enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: IOException) {
@@ -286,7 +380,7 @@ class IncomingCallActivity : AppCompatActivity() {
 
             val body = payload.toString().toRequestBody("application/json".toMediaType())
             val req = Request.Builder()
-                .url("$BASE_URL/callee-answered")
+                .url("${NetworkConfig.BASE_URL}/callee-answered")
                 .post(body)
                 .build()
 
@@ -381,6 +475,9 @@ class IncomingCallActivity : AppCompatActivity() {
 
         try { unregisterReceiver(stopRingReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(closeUiReceiver) } catch (_: Exception) {}
+        try {
+            unregisterReceiver(forceEndReceiver)
+        } catch (_: Exception) {}
         super.onDestroy()
     }
 
