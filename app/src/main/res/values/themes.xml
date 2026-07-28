@@ -4,8 +4,8 @@
     <style name="Theme.MyApplication" parent="Theme.Material3.Light.NoActionBar">
 
         <!-- Primary colors -->
-        <item name="colorPrimary">@color/purple_500</item>
-        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryVariant">@color/primary_dark</item>
 
         <!-- Splash -->
         <item name="android:windowSplashScreenBackground">#FFFFFF</item>
@@ -19,6 +19,8 @@
         <!-- Navigation bar -->
         <item name="android:navigationBarColor">@android:color/white</item>
         <item name="android:windowLightNavigationBar">true</item>
+
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
 
     </style>
 

@@ -12,9 +12,13 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.myapplication.db.ChatListItem
 
 class ChatListAdapter(
+
     private val onClick: (String) -> Unit,
     private val onLongPress: (String) -> Unit
 ) : ListAdapter<ChatListItem, ChatListAdapter.VH>(DIFF) {
+    init {
+        setHasStableIds(true)
+    }
 
     companion object {
         val DIFF = object : DiffUtil.ItemCallback<ChatListItem>() {
@@ -41,6 +45,10 @@ class ChatListAdapter(
         return VH(v)
     }
 
+    override fun getItemId(position: Int): Long {
+        return getItem(position).peerIdentity.hashCode().toLong()
+    }
+
     private fun formatTime(timestamp: Long): String {
 
         if (timestamp == 0L) return ""
@@ -62,8 +70,9 @@ class ChatListAdapter(
             }
 
             else -> {
-                // Older → show date
-                android.text.format.DateFormat.format("dd/MM/yy", timestamp).toString()
+                java.text.DateFormat.getDateInstance(
+                    java.text.DateFormat.SHORT
+                ).format(java.util.Date(timestamp))
             }
         }
     }
@@ -95,7 +104,18 @@ class ChatListAdapter(
             h.unread.visibility = View.GONE
         }
 
+        h.itemView.isEnabled = true
+
         h.itemView.setOnClickListener {
+
+            if (!h.itemView.isEnabled) return@setOnClickListener
+
+            h.itemView.isEnabled = false
+
+            h.itemView.postDelayed({
+                h.itemView.isEnabled = true
+            }, 500)
+
             onClick(item.peerIdentity)
         }
         // Avatar (for now static)
@@ -104,7 +124,13 @@ class ChatListAdapter(
         h.time.text = formatTime(item.lastTime)
 
         h.itemView.setOnLongClickListener {
+
+            h.itemView.performHapticFeedback(
+                android.view.HapticFeedbackConstants.LONG_PRESS
+            )
+
             onLongPress(item.peerIdentity)
+
             true
         }
         h.avatar.setOnClickListener {

@@ -35,6 +35,7 @@
 
             <ImageButton
                 android:id="@+id/btnNewChat"
+                android:contentDescription="Start new chat"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:layout_alignParentEnd="true"
@@ -48,8 +49,8 @@
             android:id="@+id/searchContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="🔍Search chats"
+            android:layout_marginTop="6dp"
+            android:hint="Search chats"
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
             app:boxBackgroundColor="#EEF2F7"
             app:boxCornerRadiusTopStart="20dp"
@@ -63,7 +64,7 @@
                 android:id="@+id/etSearch"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="52dp"
+                android:minHeight="48dp"
                 android:gravity="center_vertical"
                 android:paddingVertical="6dp"
                 android:textColor="#111827"
@@ -79,6 +80,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:overScrollMode="never"
         android:clipToPadding="false"
         android:paddingTop="8dp"
         android:paddingBottom="8dp"/>

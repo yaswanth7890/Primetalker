@@ -103,6 +103,7 @@
 
         <activity
             android:name="com.example.myapplication.IncomingCallActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
             android:launchMode="singleTask"
             android:showWhenLocked="true"
@@ -111,6 +112,7 @@
             android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
             android:taskAffinity=""
             android:allowTaskReparenting="true" />
+
 
 
 
@@ -126,6 +128,7 @@
 
         <activity
             android:name="com.example.myapplication.CallScreenActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
@@ -133,28 +136,47 @@
             android:excludeFromRecents="true"/>
 
 
-
+        <activity
+            android:name="com.example.myapplication.MyUCropActivity"
+            android:screenOrientation="portrait"
+            android:theme="@style/UcropTheme"/>
 
 
 
         <!-- Call activities -->
-        <activity android:name="com.example.myapplication.CallActivity" />
+        <activity
+            android:name="com.example.myapplication.CallActivity"
+            android:screenOrientation="portrait"/>
 
-        <activity android:name="com.example.myapplication.SettingsActivity" />
+        <activity android:name="com.example.myapplication.SettingsActivity"
+            android:screenOrientation="portrait"/>
 
-        <activity android:name="com.example.myapplication.ChatActivity" />
-        <activity android:name="com.example.myapplication.ChatListActivity" />
+        <activity
+            android:name="com.example.myapplication.HelpActivity"
+            android:screenOrientation="portrait"/>
+
+        <activity
+            android:name="com.example.myapplication.AboutActivity"
+            android:screenOrientation="portrait"/>
+
+        <activity android:name="com.example.myapplication.ChatActivity"
+            android:screenOrientation="portrait"/>
+        <activity android:name="com.example.myapplication.ChatListActivity"
+            android:screenOrientation="portrait"/>
 
 
 
 
         <!-- MainActivity -->
-        <activity android:name="com.example.myapplication.MainActivity" />
+        <activity android:name="com.example.myapplication.MainActivity"
+            android:screenOrientation="portrait"/>
 
         <!-- LoginActivity: launcher -->
         <activity
             android:name="com.example.myapplication.LoginActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

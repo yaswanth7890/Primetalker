@@ -313,32 +313,32 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                                 originalText = text,
                                 timestamp = System.currentTimeMillis(),
                                 isRead = isChatOpenForThisPeer,
-                                status = "DELIVERED"
+                                status="DELIVERED"
                             )
                         )
 
                     }
 
-                    // 🔥 If chat is open, send READ immediately
-                    if (isChatOpenForThisPeer) {
+                    // 🔥 Notify sender phone that message reached device FIRST.
+                    // Only once DELIVERED is confirmed sent do we send READ —
+                    // this guarantees the server (and FCM) processes them in the correct order.
+                    notifyDeliveredToServer(messageId) {
 
-                        val readIntent = Intent("ACTION_MESSAGE_READ").apply {
+                        if (isChatOpenForThisPeer) {
 
-                            `package` = packageName
+                            val readIntent =
+                                Intent("ACTION_MESSAGE_READ").apply {
+                                    putExtra("messageId", messageId)
+                                    `package` = packageName
+                                }
+
+                            sendBroadcast(readIntent)
+
+                            notifyReadToServer(messageId)
                         }
-
-                        sendBroadcast(readIntent)
-
-                        notifyReadToServer(peer)
                     }
 
-                    // 🔥 Notify sender phone that message reached device
-                    val deliveredIntent = Intent("ACTION_MESSAGE_DELIVERED").apply {
-                        putExtra("messageId", messageId)
-                        `package` = packageName
-                    }
-                    sendBroadcast(deliveredIntent)
-                    notifyDeliveredToServer(messageId)
+
 
                     val refresh = Intent(ChatActions.ACTION_REFRESH_CHATLIST).apply {
                         `package` = packageName
@@ -364,24 +364,40 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
                 val messageId = data["messageId"] ?: return
 
-                val intent = Intent("ACTION_MESSAGE_DELIVERED").apply {
-                    putExtra("messageId", messageId)
-                    `package` = packageName
-                }
+                CoroutineScope(Dispatchers.IO).launch {
 
-                sendBroadcast(intent)
+                    DbProvider.db.chatDao().advanceStatus(
+                        messageId,
+                        "DELIVERED"
+                    )
+
+                    val intent = Intent("ACTION_MESSAGE_DELIVERED").apply {
+                        putExtra("messageId", messageId)
+                        `package` = packageName
+                    }
+
+                    sendBroadcast(intent)
+                }
             }
 
             "MESSAGE_READ" -> {
 
-                val messageId = data["messageId"] ?: "ALL"
+                val messageId = data["messageId"] ?: return
 
-                val intent = Intent("ACTION_MESSAGE_READ").apply {
-                    putExtra("messageId", messageId)
-                    `package` = packageName
+                CoroutineScope(Dispatchers.IO).launch {
+
+                    DbProvider.db.chatDao().advanceStatus(
+                        messageId,
+                        "READ"
+                    )
+
+                    val intent = Intent("ACTION_MESSAGE_READ").apply {
+                        putExtra("messageId", messageId)
+                        `package` = packageName
+                    }
+
+                    sendBroadcast(intent)
                 }
-
-                sendBroadcast(intent)
             }
 
             "LIVE_CAPTION" -> {
@@ -407,7 +423,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     }
 
 
-    private fun notifyDeliveredToServer(messageId: String) {
+    private fun notifyDeliveredToServer(messageId: String, onDone: (() -> Unit)? = null) {
 
         val json = JSONObject().apply {
             put("messageId", messageId)
@@ -422,9 +438,40 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             .build()
 
         OkHttpClient().newCall(req).enqueue(object: Callback {
-            override fun onFailure(call: Call, e: IOException) {}
+            override fun onFailure(
+                call: Call,
+                e: IOException
+            ) {
 
-            override fun onResponse(call: Call, response: Response) {}
+                CoroutineScope(Dispatchers.IO).launch {
+
+                    DbProvider.db.chatDao()
+                        .markDeliveredUnsynced(messageId)
+
+                }
+
+                onDone?.invoke()
+            }
+
+
+            override fun onResponse(
+                call: Call,
+                response: Response
+            ) {
+
+                if (response.isSuccessful) {
+
+                    CoroutineScope(Dispatchers.IO).launch {
+
+                        DbProvider.db.chatDao()
+                            .markDeliveredSynced(messageId)
+
+                    }
+
+                }
+
+                onDone?.invoke()
+            }
         })
     }
 
@@ -750,17 +797,12 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     }
 
 
-    private fun notifyReadToServer(peer: String) {
-
-        val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
-
-        val myIdentity = PhoneUtils.normalizeIdentity(
-            prefs.getString("identity", "")!!
-        )
+    private fun notifyReadToServer(messageId:String) {
 
         val json = JSONObject().apply {
-            put("reader", myIdentity)
-            put("peer", peer)
+
+            put("messageId", messageId)
+
         }
 
         val body = json.toString()

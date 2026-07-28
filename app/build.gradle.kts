@@ -105,7 +105,8 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.9.0")
 
-
+    implementation("de.hdodenhof:circleimageview:3.1.0")
+    implementation("com.github.yalantis:ucrop:2.2.10")
 }
 
 tasks.matching {

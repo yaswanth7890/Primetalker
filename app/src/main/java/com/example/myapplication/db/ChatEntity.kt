@@ -23,7 +23,8 @@ data class ChatEntity(
     var status: String,
 
     @ColumnInfo(name = "readSynced")
-    var readSynced: Boolean = false
+    var readSynced: Boolean = false,
+    var deliveredSynced: Boolean = false,
 
 
 

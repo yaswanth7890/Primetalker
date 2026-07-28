@@ -1,90 +1,49 @@
-<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
+<com.google.android.material.card.MaterialCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical"
-    android:padding="24dp"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    app:cardCornerRadius="24dp"
+    app:cardBackgroundColor="#FFFFFF"
+    app:cardElevation="12dp">
 
-    <!-- Title -->
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Edit Profile"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        android:textColor="#111827"
-        android:gravity="center"
-        android:layout_marginBottom="16dp"/>
+        android:orientation="vertical"
+        android:padding="24dp">
 
-    <!-- Profile Image -->
-    <FrameLayout
-        android:layout_width="110dp"
-        android:layout_height="110dp"
-        android:layout_gravity="center">
-
-        <ImageView
-            android:id="@+id/imgEditProfile"
+        <TextView
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:src="@drawable/ic_user_placeholder"
-            android:scaleType="centerCrop" />
+            android:layout_height="wrap_content"
+            android:text="Edit Name"
+            android:textStyle="bold"
+            android:textSize="22sp"
+            android:textColor="#111827"
+            android:gravity="center"/>
 
-        <!-- Camera icon overlay -->
-        <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_gravity="bottom|end"
-            android:layout_margin="6dp"
-            android:src="@android:drawable/ic_menu_camera"
-            android:background="@drawable/bg_edit_circle"
-            android:padding="6dp"/>
-    </FrameLayout>
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp">
 
-    <!-- Hint -->
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Tap image to change"
-        android:textSize="12sp"
-        android:textColor="#64748B"
-        android:gravity="center"
-        android:layout_marginTop="6dp"/>
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/edtEditName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Enter your name"/>
 
-    <!-- Name -->
-    <EditText
-        android:id="@+id/edtEditName"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginTop="18dp"
-        android:hint="Enter name"
-        android:background="@android:drawable/edit_text"/>
+        </com.google.android.material.textfield.TextInputLayout>
 
-    <!-- Phone -->
-    <TextView
-        android:id="@+id/tvEditPhone"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textColor="#111827"
-        android:textSize="15sp"
-        android:layout_marginTop="14dp"/>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSaveProfile"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="20dp"
+            android:text="Save"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#1976D2"/>
 
-    <!-- Info -->
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="To change number, login with the same  mobile number"
-        android:textSize="12sp"
-        android:textColor="#EF4444"
-        android:layout_marginTop="4dp"/>
+    </LinearLayout>
 
-    <!-- Save Button -->
-    <Button
-        android:id="@+id/btnSaveProfile"
-        android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:text="Save"
-        android:layout_marginTop="20dp"
-        android:backgroundTint="#7C3AED"
-        android:textColor="#FFFFFF"/>
-</LinearLayout>
+</com.google.android.material.card.MaterialCardView>

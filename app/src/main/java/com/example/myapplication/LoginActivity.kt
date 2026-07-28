@@ -26,6 +26,13 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import android.view.WindowManager
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.button.MaterialButton
+import android.view.inputmethod.InputMethodManager
+import android.text.Editable
+import android.text.TextWatcher
+
 
 class LoginActivity : AppCompatActivity() {
 
@@ -36,37 +43,133 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var btnVerifyOTP: Button
     private lateinit var tvTimer: TextView
 
+    private lateinit var btnResendOTP: MaterialButton
+    private lateinit var tvOtpSent: TextView
+    private lateinit var tvChangeNumber: TextView
+    private lateinit var tilPhone: TextInputLayout
+    private lateinit var tvSubtitle: TextView
+
     private var countDownTimer: CountDownTimer? = null
     private val timerDuration: Long = 30_000 // 30 sec
-    private val BASE_URL = "https://primtalker-fqc4cfeffmh0hne6.canadacentral-01.azurewebsites.net" // ✅ Update here when deployed
+
+    private val BASE_URL ="https://nodical-earlie-unyieldingly.ngrok-free.dev"
+   // private val BASE_URL = "https://primtalker-fqc4cfeffmh0hne6.canadacentral-01.azurewebsites.net" // ✅ Update here when deployed
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_login)
-
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
         etPhone = findViewById(R.id.etPhone)
         etOTP = findViewById(R.id.etOTP)
         tilOTP = findViewById(R.id.tilOTP)
         btnSendOTP = findViewById(R.id.btnSendOTP)
         btnVerifyOTP = findViewById(R.id.btnVerifyOTP)
-        tvTimer = findViewById(R.id.tvTimer)
+        btnVerifyOTP.isEnabled = false
+        btnVerifyOTP.alpha = 0.45f
+        etOTP.addTextChangedListener(object : TextWatcher {
 
+            override fun beforeTextChanged(
+                s: CharSequence?,
+                start: Int,
+                count: Int,
+                after: Int
+            ) {
+            }
+
+            override fun onTextChanged(
+                s: CharSequence?,
+                start: Int,
+                before: Int,
+                count: Int
+            ) {
+
+                val enabled = s?.length == 6
+
+                btnVerifyOTP.isEnabled = enabled
+
+                btnVerifyOTP.animate()
+                    .alpha(if (enabled) 1f else 0.45f)
+                    .setDuration(180)
+                    .start()
+
+                btnVerifyOTP.elevation =
+                    if (enabled) 8f
+                    else 1f
+
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+
+        })
+        tvTimer = findViewById(R.id.tvTimer)
+        btnResendOTP=findViewById(R.id.btnResendOTP)
+        tvOtpSent=findViewById(R.id.tvOtpSent)
+        tvChangeNumber=findViewById(R.id.tvChangeNumber)
         if (tryAutoLogin()) return
 
         tilOTP.visibility = View.GONE
         btnVerifyOTP.visibility = View.GONE
         tvTimer.visibility = View.GONE
-
+        tilPhone = findViewById(R.id.tilPhone)
+        tvSubtitle = findViewById(R.id.tvSubtitle)
         btnSendOTP.setOnClickListener {
+
+
+
             val phone = ensureE164(etPhone.text?.toString())
+
             if (phone == null) {
                 toast("Enter phone like +91XXXXXXXXXX")
                 return@setOnClickListener
             }
+
+            btnSendOTP.isEnabled = false
+            btnSendOTP.text = "Sending..."
+            hideKeyboard()
+            sendRealOTP(phone)
+        }
+
+        tvChangeNumber.setOnClickListener {
+
+            countDownTimer?.cancel()
+
+            tilPhone.visibility = View.VISIBLE
+            btnSendOTP.visibility = View.VISIBLE
+
+            tvSubtitle.visibility = View.VISIBLE
+
+            tvOtpSent.visibility = View.GONE
+            tvChangeNumber.visibility = View.GONE
+
+            tilOTP.visibility = View.GONE
+            btnVerifyOTP.visibility = View.GONE
+            tvTimer.visibility = View.GONE
+            btnResendOTP.visibility = View.GONE
+
+            etPhone.isEnabled = true
+            etPhone.isFocusableInTouchMode = true
+            etPhone.isCursorVisible = true
+
+            etPhone.requestFocus()
+        }
+
+        btnResendOTP.setOnClickListener {
+
+            val phone = ensureE164(etPhone.text.toString()) ?: return@setOnClickListener
+
+            btnResendOTP.visibility = View.GONE
+
+            startTimer()
+            btnResendOTP.isEnabled = false
+
+            btnResendOTP.text = "Sending..."
             sendRealOTP(phone)
         }
 
         btnVerifyOTP.setOnClickListener {
+            if (!btnVerifyOTP.isEnabled) return@setOnClickListener
             val code = etOTP.text?.toString()?.trim().orEmpty()
             if (code.isEmpty()) {
                 toast("Enter OTP")
@@ -78,7 +181,8 @@ class LoginActivity : AppCompatActivity() {
                 toast("Enter phone like +91XXXXXXXXXX")
                 return@setOnClickListener
             }
-
+            btnVerifyOTP.isEnabled = false
+            btnVerifyOTP.text = "Verifying..."
             verifyRealOTP(phone, code)
         }
     }
@@ -100,25 +204,70 @@ class LoginActivity : AppCompatActivity() {
         return id
     }
 
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        currentFocus?.windowToken?.let {
+            imm.hideSoftInputFromWindow(it, 0)
+        }
+    }
+
+    private fun showKeyboard(view: View) {
+        view.requestFocus()
+
+        view.post {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
     private fun showOtpInputs() {
+
+        tilPhone.visibility = View.GONE
+
+        btnSendOTP.visibility = View.GONE
+
+        tvSubtitle.visibility = View.GONE
+
+        tvOtpSent.text = "OTP sent to\n${etPhone.text}"
+        tvOtpSent.visibility = View.VISIBLE
+
+        tvChangeNumber.visibility = View.VISIBLE
+
         tilOTP.visibility = View.VISIBLE
+
+        tvTimer.visibility = View.VISIBLE
+
         btnVerifyOTP.visibility = View.VISIBLE
-        btnSendOTP.isEnabled = false
+
+        btnResendOTP.visibility = View.GONE
+
+        showKeyboard(etOTP)
     }
 
     private fun startTimer() {
+
         tvTimer.visibility = View.VISIBLE
+        btnResendOTP.visibility = View.GONE
+
         countDownTimer?.cancel()
-        countDownTimer = object : CountDownTimer(timerDuration, 1000) {
+
+        countDownTimer = object : CountDownTimer(timerDuration,1000){
+
             override fun onTick(ms: Long) {
-                val s = ms / 1000
-                tvTimer.text = "Resend OTP in 00:${if (s < 10) "0$s" else s}"
+
+                val sec = ms/1000
+
+                tvTimer.text = "Resend OTP in 00:${if(sec<10)"0$sec" else sec}"
             }
 
             override fun onFinish() {
-                btnSendOTP.isEnabled = true
-                tvTimer.text = "You can resend OTP now"
+
+                tvTimer.visibility = View.GONE
+
+                btnResendOTP.visibility = View.VISIBLE
             }
+
         }.start()
     }
 
@@ -138,12 +287,70 @@ class LoginActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) {
                 postJson("$BASE_URL/auth/request-otp", JSONObject().apply { put("phone", phone) })
             }
-            if (result.ok) {
-                toast(result.message ?: "OTP sent")
+            if(result.ok){
+
+                toast(result.message ?: "OTP Sent")
                 showOtpInputs()
+
                 startTimer()
-            } else {
-                toast(result.error ?: "Failed to send OTP")
+                btnSendOTP.text = "Send OTP"
+                btnSendOTP.isEnabled = true
+
+                btnResendOTP.isEnabled = true
+
+                btnResendOTP.text = "Resend OTP"
+
+            }
+            else {
+
+                countDownTimer?.cancel()
+
+                tilOTP.visibility = View.GONE
+                btnVerifyOTP.visibility = View.GONE
+                tvTimer.visibility = View.GONE
+
+                findViewById<View>(R.id.topAppBar).visibility = View.VISIBLE
+                findViewById<View>(R.id.tvSubtitle).visibility = View.VISIBLE
+
+                btnSendOTP.visibility = View.VISIBLE
+                btnSendOTP.text = "Send OTP"
+                btnSendOTP.isEnabled = true
+
+                btnResendOTP.isEnabled = true
+
+                btnResendOTP.text = "Resend OTP"
+                etPhone.isEnabled = true
+                etPhone.isFocusableInTouchMode = true
+                etPhone.isCursorVisible = true
+
+                val rawError = result.error ?: ""
+
+                val message = when {
+
+                    rawError.contains("Invalid parameter", true) ||
+                            rawError.contains("To:", true) ->
+                        "Please enter a valid phone number with country code."
+
+                    rawError.contains("Unable to resolve host", true) ->
+                        "No internet connection."
+
+                    rawError.contains("timeout", true) ->
+                        "The server is taking too long to respond."
+
+                    rawError.contains("404") ->
+                        "Service is temporarily unavailable. Please try again later."
+
+                    rawError.contains("400") ->
+                        "Unable to process your request. Please try again."
+
+                    rawError.contains("429") ->
+                        "Too many OTP requests. Please wait before trying again."
+
+                    else ->
+                        "Unable to send OTP. Please try again."
+                }
+
+                toast(message)
             }
         }
     }
@@ -229,6 +436,17 @@ class LoginActivity : AppCompatActivity() {
                         openMainActivity()
                     }
                 }
+                else {
+
+                    btnVerifyOTP.text = "Verify OTP"
+                    btnVerifyOTP.isEnabled = true
+
+                    etOTP.requestFocus()
+
+                    etOTP.selectAll()
+
+                    toast(result.error ?: "Invalid OTP")
+                }
 
             }
         }
@@ -287,6 +505,8 @@ class LoginActivity : AppCompatActivity() {
 
         return false
     }
+
+
 
     // ================== ✅ Network Helper ==================
     data class ApiResult(

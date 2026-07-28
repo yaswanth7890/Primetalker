@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.work.*
+import com.google.firebase.messaging.BuildConfig
 import java.util.concurrent.TimeUnit
 class VoiceApp : Application() {
 
@@ -31,11 +32,20 @@ class VoiceApp : Application() {
 
     var isTwilioReady = false
 
-
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
     override fun onCreate() {
         super.onCreate()
 
-        Voice.setLogLevel(LogLevel.ALL)
+        if (BuildConfig.DEBUG) {
+            Voice.setLogLevel(LogLevel.ALL)
+        } else {
+            Voice.setLogLevel(LogLevel.ERROR)
+        }
 
         DbProvider.init(this)
         startPendingWorker()
@@ -118,7 +128,7 @@ class VoiceApp : Application() {
         Log.d("VoiceApp", "🔗 Registering Twilio for identity=$identity")
 
         val prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-        val client = OkHttpClient()
+
 
         val url = "${NetworkConfig.BASE_URL}/voice-token?identity=$identity"
 

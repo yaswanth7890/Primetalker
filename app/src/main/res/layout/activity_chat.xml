@@ -10,7 +10,7 @@
     <!-- Header -->
     <RelativeLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="60dp"
         android:background="#1976D2"
         android:paddingHorizontal="12dp">
 
@@ -33,12 +33,12 @@
             android:layout_height="wrap_content"
             android:layout_alignParentEnd="true"
             android:layout_centerVertical="true"
-            android:paddingEnd="4dp"/>
+            android:paddingHorizontal="6dp"/>
 
         <ImageButton
             android:id="@+id/btnTtsToggle"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_centerVertical="true"
             android:layout_toStartOf="@id/spinnerTarget"
             android:layout_marginEnd="8dp"
@@ -46,7 +46,28 @@
             android:background="@null"
             android:contentDescription="Toggle TTS"/>
 
+        <ImageButton
+            android:id="@+id/btnDeleteSelected"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_alignParentEnd="true"
+            android:layout_centerVertical="true"
+            android:layout_marginEnd="48dp"
+            android:background="@android:color/transparent"
+            android:src="@android:drawable/ic_menu_delete"
+            android:visibility="gone"
+            android:contentDescription="Delete"/>
 
+        <ImageButton
+            android:id="@+id/btnCloseSelection"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_alignParentEnd="true"
+            android:layout_centerVertical="true"
+            android:background="@android:color/transparent"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            android:visibility="gone"
+            android:contentDescription="Close"/>
     </RelativeLayout>
 
 
@@ -63,13 +84,21 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="12dp">
+        android:padding="12dp"
+        android:fillViewport="true"
+        android:clipToPadding="false"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbarStyle="outsideOverlay"
+        android:fadingEdgeLength="0dp">
 
         <LinearLayout
             android:id="@+id/chatContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
+            android:orientation="vertical"
+            android:animateLayoutChanges="false"
+            android:clipChildren="false"
+            android:clipToPadding="false"/>
     </ScrollView>
 
     <LinearLayout
@@ -98,11 +127,21 @@
                 android:background="@android:color/transparent"
                 android:inputType="textMultiLine"
                 android:maxLines="4"
+                android:maxLength="4000"
+                android:imeOptions="actionSend"
+                android:importantForAutofill="yes"
+                android:autofillHints=""
+                android:scrollHorizontally="false"
                 android:gravity="center_vertical"
                 android:textSize="15sp"
                 android:textColor="#222222"
-                android:paddingStart="16dp"
-                android:paddingEnd="8dp"/>
+                android:paddingHorizontal="16dp"
+                android:minHeight="50dp"
+                android:maxHeight="120dp"
+                android:overScrollMode="never"
+                android:scrollbars="vertical"
+                android:importantForAccessibility="yes"
+                android:imeActionLabel="Send"/>
 
             <!-- Mic at extreme right -->
             <FrameLayout
@@ -118,7 +157,9 @@
                     android:layout_gravity="center"
                     android:background="@drawable/bg_mic_circle"
                     android:src="@drawable/ic_mic_on"
-                    android:contentDescription="Speak" />
+                    android:contentDescription="Speak"
+                    android:importantForAccessibility="yes"
+                    android:focusable="true"/>
 
                 <TextView
                     android:id="@+id/tvMicLang"
@@ -140,14 +181,19 @@
         <!-- Send Button -->
         <ImageButton
             android:id="@+id/btnSend"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="50dp"
+            android:layout_height="50dp"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_send_circle"
             android:padding="10dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_send"
-            android:contentDescription="Send"/>
+            android:contentDescription="Send"
+            android:enabled="false"
+            android:alpha="0.5"
+            android:importantForAccessibility="yes"
+            android:focusable="true"
+            android:clickable="true"/>
 
     </LinearLayout>
 

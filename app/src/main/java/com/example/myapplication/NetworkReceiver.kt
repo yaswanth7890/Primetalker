@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 
 import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -35,7 +36,11 @@ class NetworkReceiver : BroadcastReceiver() {
                     )
                     .build()
 
-            WorkManager.getInstance(context).enqueue(workRequest)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "pending_chat_retry",
+                ExistingWorkPolicy.KEEP,
+                workRequest
+            )
         }
     }
 }

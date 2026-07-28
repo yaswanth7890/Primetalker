@@ -10,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object ChatHistorySync {
-
+    private val client = OkHttpClient()
     private const val URL =
         "${NetworkConfig.BASE_URL}/chat/history"
 
@@ -25,60 +25,61 @@ object ChatHistorySync {
                     .url("$URL?identity=$identity")
                     .build()
 
-                val res = OkHttpClient().newCall(req).execute()
+                client.newCall(req).execute().use { res ->
 
-                if (!res.isSuccessful) return@withContext
+                    if (!res.isSuccessful) return@use
 
-                val body = res.body?.string() ?: return@withContext
+                    val body = res.body?.string() ?: return@use
 
-                val json = JSONObject(body)
-                val arr = json.getJSONArray("messages")
+                    val json = JSONObject(body)
+                    val arr = json.getJSONArray("messages")
 
-                val dao = DbProvider.db.chatDao()
+                    val dao = DbProvider.db.chatDao()
 
-                for (i in 0 until arr.length()) {
+                    for (i in 0 until arr.length()) {
 
-                    val m = arr.getJSONObject(i)
+                        val m = arr.getJSONObject(i)
 
-                    val messageId = m.getString("id")
-                    val from = m.getString("from_identity")
-                    val to = m.getString("to_identity")
+                        val messageId = m.getString("id")
+                        val from = m.getString("from_identity")
+                        val to = m.getString("to_identity")
 
-                    val text = m.getString("original_text")  // backend already decrypted
+                        val text = m.getString("original_text")
 
-                    val peer =
-                        if (from == identity) to else from
+                        val peer =
+                            if (from == identity) to else from
 
-                    val exists = dao.getMessageById(messageId)
+                        val exists = dao.getMessageById(messageId)
 
-                    if (exists == null) {
+                        if (exists == null) {
 
-                        if (text.isBlank()) continue
+                            if (text.isBlank()) continue
 
-                        dao.insert(
-                            ChatEntity(
-                                messageId = messageId,
-                                myIdentity = identity,
-                                peerIdentity = peer,
-                                fromIdentity = from,
-                                originalText = text,
-                                timestamp = if (m.has("timestamp")) m.getLong("timestamp") else System.currentTimeMillis(),
-                                isRead = (from != identity),
-                                status = if (from == identity) "SENT" else "DELIVERED",
-                                readSynced = true
+                            dao.insert(
+                                ChatEntity(
+                                    messageId = messageId,
+                                    myIdentity = identity,
+                                    peerIdentity = peer,
+                                    fromIdentity = from,
+                                    originalText = text,
+                                    timestamp = if (m.has("timestamp")) m.getLong("timestamp") else System.currentTimeMillis(),
+                                    isRead = (from != identity),
+                                    status = if (from == identity) "SENT" else "DELIVERED",
+                                    readSynced = true
+                                )
                             )
-                        )
 
-                    } else {
+                        } else {
 
-                        // 🔥 IMPORTANT FIX: overwrite encrypted text
-                        if (text.isNotBlank()) {
-                            dao.updateMessageText(messageId, text)
+                            if (text.isNotBlank()) {
+                                dao.updateMessageText(messageId, text)
+                            }
+
                         }
+
                     }
                 }
-
-            } catch (e: Exception) {
+                } catch (e: Exception) {
 
                 // 🔥 VERY IMPORTANT
                 // Never crash the app if history sync fails

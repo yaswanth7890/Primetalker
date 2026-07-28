@@ -1,6 +1,7 @@
 package com.example.myapplication
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -36,6 +37,10 @@ import androidx.work.*
 import java.util.concurrent.TimeUnit
 import com.primetalker.app.R
 import androidx.core.view.WindowCompat
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
 
 
 class MainActivity : AppCompatActivity() {
@@ -44,12 +49,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinnerTarget: Spinner
     private lateinit var inputEditText: EditText
     private lateinit var outputTextView: TextView
-    private lateinit var btnTranslate: Button
+    private lateinit var txtCharCount: TextView
+    private lateinit var btnTranslate: ImageButton
     private lateinit var btnSwap: ImageView
-    private lateinit var btnOpenCall: Button
+
     private var tts: TextToSpeech? = null
     private var translator: Translator? = null
     private var currentTTSLocale: Locale? = null
+    private var exitingApp = false
 
     // Dock icons
     private lateinit var dockChats: LinearLayout
@@ -58,17 +65,46 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dockSettings: LinearLayout
 
     private val languageItems = listOf(
+
         "English" to TranslateLanguage.ENGLISH,
+
+        // Indian Languages
         "Hindi" to TranslateLanguage.HINDI,
         "Telugu" to TranslateLanguage.TELUGU,
-        "French" to TranslateLanguage.FRENCH,
-        "Spanish" to TranslateLanguage.SPANISH,
-        "German" to TranslateLanguage.GERMAN,
-        "Chinese (Simplified)" to TranslateLanguage.CHINESE,
+        "Tamil" to TranslateLanguage.TAMIL,
+        "Kannada" to TranslateLanguage.KANNADA,
+        "Marathi" to TranslateLanguage.MARATHI,
+        "Bengali" to TranslateLanguage.BENGALI,
+        "Gujarati" to TranslateLanguage.GUJARATI,
+        "Urdu" to TranslateLanguage.URDU,
+
+        // Middle East
+        "Arabic" to TranslateLanguage.ARABIC,
+
+        // Asian Languages
+        "Chinese" to TranslateLanguage.CHINESE,
         "Japanese" to TranslateLanguage.JAPANESE,
         "Korean" to TranslateLanguage.KOREAN,
-        "Arabic" to TranslateLanguage.ARABIC,
-        "Russian" to TranslateLanguage.RUSSIAN
+        "Indonesian" to TranslateLanguage.INDONESIAN,
+        "Thai" to TranslateLanguage.THAI,
+        "Vietnamese" to TranslateLanguage.VIETNAMESE,
+
+        // European Languages
+        "Spanish" to TranslateLanguage.SPANISH,
+        "French" to TranslateLanguage.FRENCH,
+        "German" to TranslateLanguage.GERMAN,
+        "Italian" to TranslateLanguage.ITALIAN,
+        "Portuguese" to TranslateLanguage.PORTUGUESE,
+        "Russian" to TranslateLanguage.RUSSIAN,
+        "Dutch" to TranslateLanguage.DUTCH,
+        "Polish" to TranslateLanguage.POLISH,
+        "Turkish" to TranslateLanguage.TURKISH,
+
+        // More Supported
+        "Romanian" to TranslateLanguage.ROMANIAN,
+        "Greek" to TranslateLanguage.GREEK,
+        "Czech" to TranslateLanguage.CZECH,
+        "Ukrainian" to TranslateLanguage.UKRAINIAN
     )
 
     private val languageLocaleMap = mapOf(
@@ -82,12 +118,39 @@ class MainActivity : AppCompatActivity() {
         TranslateLanguage.JAPANESE to Locale.JAPANESE,
         TranslateLanguage.KOREAN to Locale.KOREAN,
         TranslateLanguage.ARABIC to Locale("ar"),
-        TranslateLanguage.RUSSIAN to Locale("ru")
+        TranslateLanguage.RUSSIAN to Locale("ru"),
+        TranslateLanguage.TAMIL to Locale("ta"),
+        TranslateLanguage.KANNADA to Locale("kn"),
+        TranslateLanguage.MARATHI to Locale("mr"),
+        TranslateLanguage.BENGALI to Locale("bn"),
+        TranslateLanguage.GUJARATI to Locale("gu"),
+        TranslateLanguage.URDU to Locale("ur"),
+        TranslateLanguage.ITALIAN to Locale.ITALIAN,
+        TranslateLanguage.PORTUGUESE to Locale("pt"),
+        TranslateLanguage.INDONESIAN to Locale("id"),
+        TranslateLanguage.THAI to Locale("th"),
+        TranslateLanguage.VIETNAMESE to Locale("vi"),
+        TranslateLanguage.RUSSIAN to Locale("ru"),
+        TranslateLanguage.DUTCH to Locale("nl"),
+        TranslateLanguage.POLISH to Locale("pl"),
+        TranslateLanguage.TURKISH to Locale("tr"),
+        TranslateLanguage.ROMANIAN to Locale("ro"),
+        TranslateLanguage.GREEK to Locale("el"),
+        TranslateLanguage.CZECH to Locale("cs"),
+        TranslateLanguage.UKRAINIAN to Locale("uk")
     )
 
     private val transliterationMap = mapOf(
         TranslateLanguage.HINDI to "hi-t-i0-und",
-        TranslateLanguage.TELUGU to "te-t-i0-und"
+        TranslateLanguage.TELUGU to "te-t-i0-und",
+        TranslateLanguage.TAMIL to "ta-t-i0-und",
+        TranslateLanguage.KANNADA to "kn-t-i0-und",
+        TranslateLanguage.MARATHI to "mr-t-i0-und",
+        TranslateLanguage.BENGALI to "bn-t-i0-und",
+        TranslateLanguage.GUJARATI to "gu-t-i0-und",
+        TranslateLanguage.URDU to "ur-t-i0-und",
+
+
     )
 
     private val voiceInputLauncher =
@@ -155,11 +218,8 @@ class MainActivity : AppCompatActivity() {
         triggerImmediateRetry()
         if (!isInternetAvailable()) {
             Toast.makeText(this, "No internet connection", Toast.LENGTH_SHORT).show()
-        } else {
-            if (!isInternetAvailable()) {
-                Toast.makeText(this, "No internet connection", Toast.LENGTH_SHORT).show()
-            }
         }
+
         val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         val identity = prefs.getString("identity", null)
 
@@ -262,11 +322,14 @@ class MainActivity : AppCompatActivity() {
         spinnerTarget = findViewById(R.id.spinnerTarget)
         inputEditText = findViewById(R.id.inputEditText)
         outputTextView = findViewById(R.id.outputTextView)
-        val btnVoice = findViewById<FloatingActionButton>(R.id.btnVoice)
+        txtCharCount = findViewById(R.id.txtCharCount)
+        val btnVoice = findViewById<ImageButton>(R.id.btnVoice)
         btnTranslate = findViewById(R.id.btnTranslate)
-        val btnSpeakOut = findViewById<Button>(R.id.btnSpeakOut)
+        val btnSpeakOut = findViewById<ImageButton>(R.id.btnSpeakOut)
+        val btnCopy = findViewById<ImageButton>(R.id.btnCopy)
         btnSwap = findViewById(R.id.btnSwap)
-        btnOpenCall = findViewById(R.id.btnOpenCall)
+
+
 
         // Dock icons
         dockChats = findViewById(R.id.dock_chats_layout)
@@ -277,13 +340,69 @@ class MainActivity : AppCompatActivity() {
         setupDock()
 
         val names = languageItems.map { it.first }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names).apply {
-            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
+
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            names
+        )
+
+        adapter.setDropDownViewResource(
+            android.R.layout.simple_spinner_dropdown_item
+        )
+
         spinnerSource.adapter = adapter
         spinnerTarget.adapter = adapter
         spinnerSource.setSelection(names.indexOf("English").coerceAtLeast(0))
         spinnerTarget.setSelection(names.indexOf("Hindi").coerceAtLeast(0))
+
+//temporary translation history
+        val statePrefs =
+            getSharedPreferences(
+                "translation_state",
+                MODE_PRIVATE
+            )
+
+        spinnerSource.setSelection(
+            statePrefs.getInt("source_lang", 0)
+        )
+
+        spinnerTarget.setSelection(
+            statePrefs.getInt("target_lang", 1)
+        )
+
+        spinnerSource.animate()
+            .alpha(0.7f)
+            .setDuration(80)
+            .withEndAction {
+
+                spinnerSource.animate()
+                    .alpha(1f)
+                    .duration = 80
+            }
+
+        spinnerTarget.animate()
+            .alpha(0.7f)
+            .setDuration(80)
+            .withEndAction {
+
+                spinnerTarget.animate()
+                    .alpha(1f)
+                    .duration = 80
+            }
+
+        inputEditText.setText(
+            statePrefs.getString(
+                "input_text",
+                ""
+            )
+        )
+
+        outputTextView.text =
+            statePrefs.getString(
+                "output_text",
+                "Ready to translate"
+            )
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -321,26 +440,97 @@ class MainActivity : AppCompatActivity() {
         btnTranslate.setOnClickListener { doTranslate() }
         btnSpeakOut.setOnClickListener { speakOut() }
 
-        btnSwap.setOnClickListener {
-            val srcPos = spinnerSource.selectedItemPosition
-            val tgtPos = spinnerTarget.selectedItemPosition
-            spinnerSource.setSelection(tgtPos)
-            spinnerTarget.setSelection(srcPos)
-            val inputText = inputEditText.text.toString()
-            val outputText = outputTextView.text.toString()
-            inputEditText.setText(outputText)
-            outputTextView.text = inputText
+        btnCopy.setOnClickListener {
+            if (
+                outputTextView.text.toString() ==
+                "Translation will appear here"
+            ) {
+
+                Toast.makeText(
+                    this,
+                    "Nothing to copy.",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                return@setOnClickListener
+            }
+            val clipboard =
+                getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+
+            val clip = ClipData.newPlainText(
+                "Translated Text",
+                outputTextView.text.toString()
+            )
+
+            clipboard.setPrimaryClip(clip)
+
+            Toast.makeText(
+                this,
+                "Copied to clipboard",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
-        btnOpenCall.setOnClickListener {
-            startActivity(Intent(this, CallActivity::class.java))
+
+        btnSwap.setOnClickListener {
+
+            val srcPos = spinnerSource.selectedItemPosition
+            val tgtPos = spinnerTarget.selectedItemPosition
+
+            spinnerSource.setSelection(tgtPos)
+            spinnerTarget.setSelection(srcPos)
+
+            val translatedText = outputTextView.text.toString()
+
+            if (
+                translatedText.isNotBlank() &&
+                translatedText != "Translation will appear here"
+            ) {
+
+                inputEditText.setText(translatedText)
+
+                inputEditText.post {
+                    inputEditText.setSelection(
+                        inputEditText.text.length
+                    )
+                }
+
+                btnSwap.animate()
+                    .rotationBy(180f)
+                    .setDuration(220)
+                    .withEndAction {
+
+                        btnSwap.rotation = 0f
+
+                    }
+                    .start()
+
+                outputTextView.text = "Translating..."
+
+                doTranslate()
+            }
         }
+
+
 
         inputEditText.addTextChangedListener(object : TextWatcher {
             private var isUpdating = false
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                val count = s?.length ?: 0
+                txtCharCount.text = "$count / 5000"
+
+                when {
+                    count >= 5000 ->
+                        txtCharCount.setTextColor(getColor(android.R.color.holo_red_dark))
+
+                    count >= 4500 ->
+                        txtCharCount.setTextColor(getColor(android.R.color.holo_orange_dark))
+
+                    else ->
+                        txtCharCount.setTextColor(getColor(R.color.text_secondary))
+                }
                 if (isUpdating) return
                 val text = s.toString()
                 if (text.isBlank()) return
@@ -517,9 +707,14 @@ class MainActivity : AppCompatActivity() {
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
 
+                val srcCode =
+                    languageItems[
+                        spinnerSource.selectedItemPosition
+                    ].second
+
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE,
-                    Locale.getDefault()
+                    srcCode
                 )
             }
 
@@ -529,7 +724,7 @@ class MainActivity : AppCompatActivity() {
 
             Toast.makeText(
                 this,
-                "Speech recognition unavailable",
+                "Voice input isn't available on this device.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -554,6 +749,9 @@ class MainActivity : AppCompatActivity() {
         }
         val srcCode = languageItems[spinnerSource.selectedItemPosition].second
         val tgtCode = languageItems[spinnerTarget.selectedItemPosition].second
+        btnTranslate.isEnabled = false
+        btnTranslate.contentDescription = "Translating"
+        btnTranslate.alpha = 0.5f
         runTranslation(text, srcCode, tgtCode)
     }
 
@@ -563,13 +761,68 @@ class MainActivity : AppCompatActivity() {
             TranslatorOptions.Builder().setSourceLanguage(srcCode).setTargetLanguage(tgtCode).build()
         )
         val conditions = DownloadConditions.Builder().build()
+
+        outputTextView.text = "Preparing translation..."
+        btnTranslate.isEnabled = false
+        btnTranslate.alpha = 0.5f
+        val handler = Handler(Looper.getMainLooper())
+
+        val timeoutRunnable = Runnable {
+
+            if (outputTextView.text == "Preparing translation...") {
+
+                outputTextView.text =
+                    "Internet required to download this language once."
+
+                AlertDialog.Builder(this)
+                    .setTitle("Language Pack Required")
+                    .setMessage(
+                        "This language pack has not been downloaded yet.\n\nConnect to the internet once to download it.\n\nAfter download, translation will work offline."
+                    )
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+
+        handler.postDelayed(timeoutRunnable, 5000)
+
         translator!!.downloadModelIfNeeded(conditions)
             .addOnSuccessListener {
+                btnTranslate.isEnabled = true
+                handler.removeCallbacks(timeoutRunnable)
+
+                outputTextView.text = "Translating..."
                 translator!!.translate(text)
-                    .addOnSuccessListener { translated -> outputTextView.text = translated }
-                    .addOnFailureListener { e -> outputTextView.text = "Translation failed: ${e.message}" }
+                    .addOnSuccessListener { translated -> outputTextView.text = translated
+                        btnTranslate.isEnabled = true
+                        inputEditText.requestFocus()
+
+                        inputEditText.setSelection(
+                            inputEditText.text.length
+                        )}
+                    .addOnFailureListener {
+
+                        outputTextView.text =
+                            "Unable to translate. Please try again."
+
+                        btnTranslate.isEnabled = true
+                    }
             }
-            .addOnFailureListener { e -> outputTextView.text = "Model download failed: ${e.message}" }
+            .addOnFailureListener {
+
+                handler.removeCallbacks(timeoutRunnable)
+
+                outputTextView.text =
+                    "Internet required to download this language once."
+
+                AlertDialog.Builder(this)
+                    .setTitle("Translation Unavailable")
+                    .setMessage(
+                        "Connect to the internet once to download the selected language pack.\n\nAfter download, translation will work offline."
+                    )
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
     }
 
     private fun transliterateText(input: String, langCode: String, callback: (String) -> Unit) {
@@ -596,16 +849,43 @@ class MainActivity : AppCompatActivity() {
 
     private fun speakOut() {
         val text = outputTextView.text.toString()
-        if (text.isBlank()) {
-            Toast.makeText(this, "Nothing to read", Toast.LENGTH_SHORT).show()
+        if (
+            text.isBlank() ||
+            text == "Translation will appear here"
+        ) {
+
+            Toast.makeText(
+                this,
+                "Nothing to read.",
+                Toast.LENGTH_SHORT
+            ).show()
+
             return
         }
         val tgtCode = languageItems[spinnerTarget.selectedItemPosition].second
         val targetLocale = languageLocaleMap[tgtCode] ?: Locale.ENGLISH
         if (currentTTSLocale != targetLocale) {
-            if (tts?.isLanguageAvailable(targetLocale) == TextToSpeech.LANG_AVAILABLE) {
+
+            val result = tts?.isLanguageAvailable(targetLocale)
+
+            if (
+                result == TextToSpeech.LANG_AVAILABLE ||
+                result == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
+                result == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
+            ) {
+
                 tts?.language = targetLocale
                 currentTTSLocale = targetLocale
+
+            } else {
+
+                Toast.makeText(
+                    this,
+                    "Speech output not available for this language",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                return
             }
         }
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tts-translate")
@@ -649,7 +929,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    override fun onPause() {
+        super.onPause()
+
+        if (exitingApp) return
+
+        getSharedPreferences("translation_state", MODE_PRIVATE)
+            .edit()
+            .putString(
+                "input_text",
+                inputEditText.text.toString()
+            )
+            .putString(
+                "output_text",
+                outputTextView.text.toString()
+            )
+            .putInt(
+                "source_lang",
+                spinnerSource.selectedItemPosition
+            )
+            .putInt(
+                "target_lang",
+                spinnerTarget.selectedItemPosition
+            )
+            .apply()
+    }
+
     override fun onDestroy() {
+
+
         translator?.close()
         tts?.stop()
         tts?.shutdown()
@@ -658,12 +967,25 @@ class MainActivity : AppCompatActivity() {
 
     // --- BACK BUTTON OVERRIDE ---
 
+
+    @SuppressLint("MissingSuperCall")
     override fun onBackPressed() {
-        super.onBackPressed()
+
         AlertDialog.Builder(this)
             .setTitle("Exit App")
             .setMessage("Do you want to exit?")
             .setPositiveButton("Yes") { _, _ ->
+
+                exitingApp = true
+
+                getSharedPreferences(
+                    "translation_state",
+                    MODE_PRIVATE
+                )
+                    .edit()
+                    .clear()
+                    .apply()
+
                 finishAffinity()
             }
             .setNegativeButton("No", null)

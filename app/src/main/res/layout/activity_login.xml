@@ -4,82 +4,179 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0d1f22"
+    android:background="#E5EEE4"
     android:padding="24dp">
 
-    <LinearLayout
-        android:id="@+id/loginForm"
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/loginScroll"
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:gravity="center_horizontal"
+        android:layout_height="0dp"
+        android:fillViewport="true"
+        android:descendantFocusability="afterDescendants"
+        android:isScrollContainer="true"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- App Title -->
-        <TextView
-            android:id="@+id/tvTitle"
-            android:layout_width="wrap_content"
+    <LinearLayout
+        android:id="@+id/loginForm"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="48dp"
+        android:paddingBottom="48dp">
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/loginCard"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="PrimeTalker"
-            android:textSize="28sp"
-            android:textColor="#FF9800"
-            android:textStyle="bold"
-            android:gravity="center"
-            android:layout_marginBottom="60dp"/>
+            android:maxWidth="420dp"
+            android:layout_marginTop="24dp"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="18dp"
+            android:layout_gravity="center"
+            app:cardBackgroundColor="#FCFCFC"
+            app:strokeColor="#EEEEEE"
+            app:strokeWidth="1dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center_horizontal"
+                android:paddingHorizontal="24dp"
+                android:paddingTop="16dp"
+                android:paddingBottom="32dp">
+                <!--<ImageView
+                    android:layout_width="72dp"
+                    android:layout_height="72dp"
+                    android:src="@mipmap/ic_launcher"
+                    android:layout_marginTop="8dp"/>-->
+
+                <com.google.android.material.appbar.MaterialToolbar
+                    android:id="@+id/topAppBar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="76dp"
+                    android:elevation="4dp"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="10dp"
+                    app:logo="@drawable/ic_app_logo"
+                    app:title="PrimeTalker"
+                    app:titleCentered="true"
+                    app:titleTextColor="#111827" />
+
+                <TextView
+                    android:id="@+id/tvSubtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Speak Beyond Languages"
+                    android:textColor="#616161"
+                    android:textSize="16sp"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="10dp"/>
+
+                <TextView
+                    android:id="@+id/tvOtpSent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textStyle="bold"
+                    android:textSize="18sp"
+                    android:textColor="#111827"
+                    android:gravity="center"
+                    android:visibility="gone"
+                    android:layout_marginTop="8dp"/>
+
+                <TextView
+                    android:id="@+id/tvChangeNumber"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="← Change Phone Number"
+                    android:textColor="#2196F3"
+                    android:textStyle="bold"
+                    android:paddingTop="8dp"
+                    android:visibility="gone"/>
 
         <!-- Phone Input -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/tilPhone"
+            app:boxStrokeColor="#4CAF50"
+            app:boxStrokeWidthFocused="2dp"
             style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
-            android:layout_width="300dp"
+            android:layout_width="match_parent"
+            android:maxWidth="420dp"
             android:layout_height="wrap_content"
             android:hint="Phone Number"
-            app:boxBackgroundColor="#1E1E1E"
-            app:hintTextColor="@color/white">
+            app:boxBackgroundColor="#FFFFFF"
+            app:hintTextColor="#808080">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/etPhone"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:inputType="phone"
-                android:backgroundTint="#fdf0d5"
+                android:maxLength="15"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:background="@null"
+                android:imeOptions="actionNext"
+                android:autofillHints="phone"
+                android:importantForAutofill="yes"
+                android:digits="+0123456789"
                 android:textColor="@android:color/black"
                 android:textSize="16sp"
                 android:padding="12dp"/>
         </com.google.android.material.textfield.TextInputLayout>
 
         <!-- Send OTP -->
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSendOTP"
-            android:layout_width="300dp"
+            android:layout_width="match_parent"
+            android:maxWidth="420dp"
             android:layout_height="wrap_content"
             android:text="Send OTP"
             android:textColor="@android:color/white"
             android:backgroundTint="#4CAF50"
+            style="@style/Widget.Material3.Button"
+            android:minHeight="54dp"
+            android:textAllCaps="false"
+            android:textSize="17sp"
+            android:elevation="3dp"
+            app:cornerRadius="14dp"
             android:textStyle="bold"
-            android:layout_marginTop="16dp"/>
+            android:layout_marginTop="12dp"/>
 
         <!-- OTP Input -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/tilOTP"
+            app:boxStrokeColor="#4CAF50"
+            app:boxStrokeWidthFocused="2dp"
             style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
-            android:layout_width="300dp"
+            android:layout_width="match_parent"
+            android:maxWidth="420dp"
             android:layout_height="wrap_content"
             android:hint="Enter OTP"
-            app:boxBackgroundColor="#1E1E1E"
-            app:hintTextColor="@color/white"
+            app:boxBackgroundColor="#FFFFFF"
+            app:hintTextColor="#808080"
             android:visibility="gone"
-            android:layout_marginTop="16dp">
+            android:layout_marginTop="12dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/etOTP"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:inputType="number"
-                android:textColor="@android:color/white"
+                android:maxLength="6"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textColor="@android:color/black"
+                android:background="@null"
+                android:imeOptions="actionDone"
+                android:autofillHints="smsOTP"
+                android:importantForAccessibility="yes"
+                android:importantForAutofill="yes"
                 android:textSize="16sp"
                 android:padding="12dp"/>
         </com.google.android.material.textfield.TextInputLayout>
@@ -95,17 +192,37 @@
             android:visibility="gone"
             android:layout_marginTop="8dp"/>
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnResendOTP"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Resend OTP"
+                    android:textAllCaps="false"
+                    android:visibility="gone"
+                    style="@style/Widget.Material3.Button.TextButton"/>
+
         <!-- Verify OTP -->
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnVerifyOTP"
-            android:layout_width="300dp"
+            android:layout_width="match_parent"
+            android:maxWidth="420dp"
             android:layout_height="wrap_content"
             android:text="Verify OTP"
             android:textColor="@android:color/white"
             android:backgroundTint="#4CAF50"
             android:textStyle="bold"
-            android:visibility="gone"
-            android:layout_marginTop="16dp"/>
-    </LinearLayout>
+            style="@style/Widget.Material3.Button"
+            android:minHeight="54dp"
+            app:cornerRadius="14dp"
+            android:textAllCaps="false"
+            android:textSize="17sp"
+            android:elevation="3dp"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="24dp"
+            android:visibility="gone"/>
+            </LinearLayout>
 
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 </androidx.constraintlayout.widget.ConstraintLayout>

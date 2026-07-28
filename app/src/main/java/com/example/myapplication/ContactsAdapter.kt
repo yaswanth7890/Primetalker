@@ -25,6 +25,8 @@ class ContactsAdapter(
         val details: TextView = view.findViewById(R.id.contactDetails)
         val btnAudio: ImageView = view.findViewById(R.id.btnContactAudio)
         val btnVideo: ImageView = view.findViewById(R.id.btnContactVideo)
+
+        val btnInvite: TextView = view.findViewById(R.id.btnInvite)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ContactViewHolder {
@@ -70,17 +72,73 @@ class ContactsAdapter(
             holder.details.text = number
             holder.direction.visibility = View.GONE
 
-            if (showCallIcons) {
-                holder.btnAudio.visibility = View.VISIBLE
-                holder.btnVideo.visibility = View.VISIBLE
-            } else {
-                holder.btnAudio.visibility = View.GONE
-                holder.btnVideo.visibility = View.GONE
-            }
+            val isRegistered =
+                RegisteredUserCache.isRegistered(
+                    holder.itemView.context,
+                    number
+                )
 
             if (showCallIcons) {
-                holder.btnAudio.setOnClickListener { onAudioClick(number) }
-                holder.btnVideo.setOnClickListener { onVideoClick(number) }
+
+                if (isRegistered) {
+
+                    holder.btnAudio.visibility = View.VISIBLE
+                    holder.btnVideo.visibility = View.VISIBLE
+                    holder.btnInvite.visibility = View.GONE
+
+                } else {
+
+                    holder.btnAudio.visibility = View.GONE
+                    holder.btnVideo.visibility = View.GONE
+                    holder.btnInvite.visibility = View.VISIBLE
+
+                    holder.btnInvite.setOnClickListener {
+
+                        InviteUtils.invite(
+                            holder.itemView.context,
+                            number
+                        )
+
+                    }
+
+                }
+
+            } else {
+
+                holder.btnAudio.visibility = View.GONE
+                holder.btnVideo.visibility = View.GONE
+
+                if (isRegistered) {
+
+                    holder.btnInvite.visibility = View.GONE
+
+                } else {
+
+                    holder.btnInvite.visibility = View.VISIBLE
+
+                    holder.btnInvite.setOnClickListener {
+
+                        InviteUtils.invite(
+                            holder.itemView.context,
+                            number
+                        )
+
+                    }
+
+                }
+
+            }
+
+            if (showCallIcons && isRegistered) {
+
+                holder.btnAudio.setOnClickListener {
+                    onAudioClick(number)
+                }
+
+                holder.btnVideo.setOnClickListener {
+                    onVideoClick(number)
+                }
+
             }
             holder.itemView.setOnClickListener {
                 onItemClick(number)
@@ -113,7 +171,7 @@ class ContactsAdapter(
             holder.direction.setColorFilter(android.graphics.Color.parseColor("#F44336"))
         }
 
-
+        holder.btnInvite.visibility = View.GONE
 
         holder.btnAudio.visibility = View.VISIBLE
         holder.btnVideo.visibility = View.VISIBLE

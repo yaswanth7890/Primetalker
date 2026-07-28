@@ -17,7 +17,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.View
 import androidx.annotation.RequiresApi
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -33,6 +33,7 @@ import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -44,8 +45,8 @@ import androidx.core.view.WindowCompat
 
 
 class ChatActivity : AppCompatActivity() {
-
-
+    private val client = OkHttpClient()
+    private var suppressAutoScroll = false
     companion object {
         const val ACTION_CHAT_MESSAGE = "ACTION_CHAT_MESSAGE"
     }
@@ -76,6 +77,17 @@ class ChatActivity : AppCompatActivity() {
     private var receiverIdentity: String? = null
 
 
+
+    private var selectionMode = false
+
+    private val selectedMessages = mutableSetOf<ChatMessage>()
+
+    private lateinit var tvTitle: TextView
+
+    private lateinit var btnDeleteSelected: ImageButton
+
+    private lateinit var btnCloseSelection: ImageButton
+
     data class ChatMessage(
         val messageId: String,
         val from: String,
@@ -87,8 +99,8 @@ class ChatActivity : AppCompatActivity() {
         var targetTranslations: MutableMap<String, String> = mutableMapOf(),
         var originalLang: String? = null,
         var dbId: Long? = null,
-        var statusView: TextView? = null
-
+        var statusView: TextView? = null,
+        var currentStatus: String = "PENDING"
     )
 
 
@@ -163,7 +175,34 @@ class ChatActivity : AppCompatActivity() {
         // -------- Bind Views --------
         chatContainer = findViewById(R.id.chatContainer)
         inputMessage = findViewById(R.id.inputMessage)
+        val btnSend = findViewById<ImageButton>(R.id.btnSend)
 
+        inputMessage.addTextChangedListener(object : android.text.TextWatcher {
+
+            override fun beforeTextChanged(
+                s: CharSequence?,
+                start: Int,
+                count: Int,
+                after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?,
+                start: Int,
+                before: Int,
+                count: Int
+            ) {
+
+                val enable = !s.isNullOrBlank()
+
+                btnSend.isEnabled = enable
+                btnSend.alpha = if (enable) 1f else 0.5f
+            }
+
+            override fun afterTextChanged(
+                s: android.text.Editable?
+            ) {}
+        })
         speechRecognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(this)
 
         speechIntent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -228,7 +267,68 @@ class ChatActivity : AppCompatActivity() {
         receiverIdentity?.let {
             nm.cancel(it.hashCode())
         }
-        val tvTitle = findViewById<TextView>(R.id.tvTitle)
+        tvTitle = findViewById(R.id.tvTitle)
+
+        btnDeleteSelected = findViewById(R.id.btnDeleteSelected)
+
+        btnCloseSelection = findViewById(R.id.btnCloseSelection)
+
+        btnCloseSelection.setOnClickListener {
+
+            exitSelectionMode()
+
+        }
+
+        btnDeleteSelected.setOnClickListener {
+
+            if (selectedMessages.isEmpty()) return@setOnClickListener
+
+            MaterialAlertDialogBuilder(this)
+                .setTitle(
+                    if (selectedMessages.size == 1)
+                        "Delete message?"
+                    else
+                        "Delete ${selectedMessages.size} messages?"
+                )
+                .setMessage(
+                    "This action cannot be undone."
+                )
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete") { _, _ ->
+
+                    lifecycleScope.launch {
+
+                        val dao = DbProvider.db.chatDao()
+
+                        val deleting = selectedMessages.toList()
+
+                        deleting.forEach { msg ->
+
+                            dao.deleteMessage(msg.messageId)
+
+                            deleteMessageFromServer(msg.messageId)
+
+                            runOnUiThread {
+
+                                chatContainer.removeView(msg.container)
+
+                                receivedMessages.remove(msg)
+
+                            }
+                        }
+
+                        runOnUiThread {
+
+                            exitSelectionMode()
+
+                        }
+
+                    }
+
+                }
+                .show()
+
+        }
 
         receiverIdentity?.let {
 
@@ -278,16 +378,14 @@ class ChatActivity : AppCompatActivity() {
                         .post(body)
                         .build()
 
-                    OkHttpClient().newCall(req).execute()
+                    client.newCall(req).execute()
 
                 } catch (e: Exception) {
                     // ignore → worker will retry if needed
                 }
             }
         }
-        if (isInternetAvailable()) {
-            forceRetryPendingMessages()
-        }
+
 
         lifecycleScope.launch {
             ChatHistorySync.sync(this@ChatActivity, myIdentity)
@@ -355,11 +453,24 @@ class ChatActivity : AppCompatActivity() {
                     val lang = languages[position].translateCode
                     saveSelectedLanguage(lang)
 
-                    // 🔥 re-translate all messages for new language
+                    val currentScroll = chatScroll.scrollY
+
+                    suppressAutoScroll = true
+
                     for (msg in receivedMessages) {
                         translateMessageForDisplay(msg)
                     }
+
                     applyReceiverVisibility()
+
+                    chatScroll.postDelayed({
+
+                        chatScroll.scrollTo(0, currentScroll)
+
+                        suppressAutoScroll = false
+
+                    },300)
+
                     tvMicLang.text = languages[position].translateCode.uppercase()
                 }
 
@@ -369,7 +480,11 @@ class ChatActivity : AppCompatActivity() {
 
 
         // -------- Send Message --------
-        findViewById<ImageButton>(R.id.btnSend).setOnClickListener {
+        btnSend.setOnClickListener {
+            if (!btnSend.isEnabled) return@setOnClickListener
+
+            btnSend.isEnabled = false
+            btnSend.alpha = 0.5f
             val text = inputMessage.text.toString().trim()
             if (receiverIdentity == null) {
                 Toast.makeText(this, "Select a user first", Toast.LENGTH_SHORT).show()
@@ -393,10 +508,8 @@ class ChatActivity : AppCompatActivity() {
                 }
 
 
-                sendToBackend(messageId, text)
-
-
                 lifecycleScope.launch {
+
                     DbProvider.db.chatDao().insert(
                         ChatEntity(
                             messageId = messageId,
@@ -410,11 +523,15 @@ class ChatActivity : AppCompatActivity() {
                         )
                     )
 
+                    // ✅ Send ONLY AFTER Room insert succeeds
+                    sendToBackend(messageId, text)
+
                 }
-                schedulePendingRetry()
+
 
                 inputMessage.setText("")
-
+                btnSend.isEnabled = false
+                btnSend.alpha = 0.5f
 
             }
         }
@@ -448,9 +565,7 @@ class ChatActivity : AppCompatActivity() {
     }
     override fun onResume() {
         super.onResume()
-        if (isInternetAvailable()) {
-            forceRetryPendingMessages()
-        }
+
 
         val peer = intent.getStringExtra("peer_identity") ?: return
 
@@ -463,44 +578,11 @@ class ChatActivity : AppCompatActivity() {
         MyFirebaseMessagingService.clearChatNotifications(peer)
 
 
+
+
     }
 
-    private fun forceRetryPendingMessages() {
-        if (!isInternetAvailable()) return
-        lifecycleScope.launch {
 
-            val dao = DbProvider.db.chatDao()
-            val pending = dao.getPendingMessages()
-
-            pending.forEach {
-
-                try {
-                    val success = try {
-                        ChatNetwork.send(it.messageId,
-                            it.fromIdentity,
-                            it.peerIdentity,
-                            it.originalText)
-                        true
-                    } catch (e: Exception) {
-                        false
-                    }
-
-                    if (success) {
-                        dao.markMessageSent(it.messageId)
-                    }
-
-                    runOnUiThread {
-                        receivedMessages.find { m -> m.messageId == it.messageId }?.let { msg ->
-                            updateMessageStatus(msg, "SENT")
-                        }
-                    }
-
-                } catch (e: Exception) {
-                    // keep pending
-                }
-            }
-        }
-    }
     private fun triggerImmediateRetry() {
 
         val workRequest =
@@ -668,9 +750,13 @@ class ChatActivity : AppCompatActivity() {
 
         speechRecognizer.startListening(speechIntent)
         tvMicLang.postDelayed({
+
+            if (isFinishing || isDestroyed) return@postDelayed
+
             if (isListening) {
                 stopChatSTT()
             }
+
         }, 6000) // 6 seconds timeout
 
     }
@@ -764,7 +850,11 @@ class ChatActivity : AppCompatActivity() {
                 msg.dbId = entity.id
                 receivedMessages.add(msg)
                 val safeStatus = when (entity.status) {
-                    "PENDING", "FAILED", "SENT", "DELIVERED", "READ" -> entity.status
+                    "PENDING",
+                    "FAILED",
+                    "SENT",
+                    "DELIVERED",
+                    "READ" -> entity.status
                     else -> "PENDING"
                 }
 
@@ -790,11 +880,13 @@ class ChatActivity : AppCompatActivity() {
                         translateMessageForDisplay(msg)
                     }
             }
+            chatScroll.post {
+                if (!suppressAutoScroll) {
+                    scrollToBottom()
+                }
+            }
         }
-        // 🔥 CRITICAL FIX: retry all pending messages after reopening
-        lifecycleScope.launch {
-            schedulePendingRetry()
-        }
+
     }
 
 
@@ -955,7 +1047,9 @@ class ChatActivity : AppCompatActivity() {
 
     private fun scrollToBottom() {
         chatScroll.post {
-            chatScroll.fullScroll(View.FOCUS_DOWN)
+            if (!suppressAutoScroll) {
+                scrollToBottom()
+            }
         }
     }
 
@@ -982,37 +1076,48 @@ class ChatActivity : AppCompatActivity() {
             .post(body)
             .build()
 
-        OkHttpClient().newCall(req).enqueue(object : Callback {
+        client.newCall(req).enqueue(object : Callback {
 
             override fun onFailure(call: Call, e: IOException) {
-                // ❌ DO NOTHING → stays PENDING
+                Log.d("Retry", "Initial send failed")
+                schedulePendingRetry()
             }
 
             override fun onResponse(call: Call, response: Response) {
 
-                val bodyStr = response.body?.string() ?: "{}"
-                val json = JSONObject(bodyStr)
+                response.use {
 
-                val delivered = json.optBoolean("delivered", false)
+                    val bodyStr = it.body?.string() ?: "{}"
 
-                if (response.isSuccessful && delivered) {
+                    if (it.isSuccessful) {
 
-                    runOnUiThread {
-                        receivedMessages.find { it.messageId == messageId }?.let {
-                            updateMessageStatus(it, "SENT")
+                        CoroutineScope(Dispatchers.IO).launch {
+
+                            DbProvider.db.chatDao().advanceStatus(
+                                messageId,
+                                "SENT"
+                            )
+
+                            Log.d("CHAT_STATUS", "$messageId -> SENT")
+
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                receivedMessages
+                                    .find { msg -> msg.messageId == messageId }
+                                    ?.let { msg ->
+
+                                        updateMessageStatus(msg, "SENT")
+
+                                    }
+
+                            }
+
                         }
+
                     }
 
-                    CoroutineScope(Dispatchers.IO).launch {
-                        DbProvider.db.chatDao().markMessageSent(messageId)
-                    }
+                }
 
-                } else {
-                    // ❌ DO NOTHING → remains PENDING
-                }
-                if (!response.isSuccessful || !delivered) {
-                    return
-                }
             }
         })
     }
@@ -1113,11 +1218,14 @@ class ChatActivity : AppCompatActivity() {
             val messageId = intent?.getStringExtra("messageId") ?: return
 
             receivedMessages.find { it.messageId == messageId }?.let {
-
+                Log.d("CHAT_STATUS", "$messageId -> DELIVERED")
                 updateMessageStatus(it, "DELIVERED")
 
                 lifecycleScope.launch {
-                    DbProvider.db.chatDao().markDelivered(messageId)
+                    DbProvider.db.chatDao().advanceStatus(
+                        messageId,
+                        "DELIVERED"
+                    )
                 }
             }
         }
@@ -1130,11 +1238,14 @@ class ChatActivity : AppCompatActivity() {
                 receivedMessages.forEach {
 
                     if (it.messageId == messageId && it.from == myIdentity) {
-
+                        Log.d("CHAT_STATUS", "$messageId -> READ")
                         updateMessageStatus(it, "READ")
 
                         lifecycleScope.launch {
-                            DbProvider.db.chatDao().markRead(it.messageId)
+                            DbProvider.db.chatDao().advanceStatus(
+                                it.messageId,
+                                "READ"
+                            )
                         }
                     }
                 }
@@ -1159,20 +1270,28 @@ class ChatActivity : AppCompatActivity() {
             .post(body)
             .build()
 
-        OkHttpClient().newCall(req).enqueue(object : Callback {
+        client.newCall(req).enqueue(object : Callback {
 
             override fun onFailure(call: Call, e: IOException) {}
 
             override fun onResponse(call: Call, response: Response) {
 
-                val result = response.body?.string() ?: return
-                val audio = JSONObject(result).optString("audio")
+                response.use {
 
-                if (audio.isNotEmpty()) {
-                    runOnUiThread {
-                        playTtsAudio(audio)
+                    val result = it.body?.string() ?: return
+
+                    val audio = JSONObject(result).optString("audio")
+
+                    if (audio.isNotEmpty()) {
+
+                        runOnUiThread {
+                            playTtsAudio(audio)
+                        }
+
                     }
+
                 }
+
             }
         })
     }
@@ -1215,20 +1334,19 @@ class ChatActivity : AppCompatActivity() {
 
             messages.forEach {
 
-                if (it.fromIdentity != myIdentity && !it.readSynced) {
+                if (
+                    it.fromIdentity != myIdentity &&
+                    !it.readSynced &&
+                    it.status == "DELIVERED"
+                ) {
 
-                    // 1. mark locally
-                    dao.markRead(it.messageId)
 
-                    // 2. mark unsynced
-                    // (already false by default)
 
-                    // 3. send to server
+
+
                     notifyMessageReadToServer(it.messageId)
-                    // 🔥 ADD THIS LINE
-                    sendBroadcast(Intent("ACTION_MESSAGE_READ").apply {
-                        putExtra("messageId", it.messageId)
-                    })
+
+
                 }
             }
         }
@@ -1249,34 +1367,59 @@ class ChatActivity : AppCompatActivity() {
             .post(body)
             .build()
 
-        OkHttpClient().newCall(req).enqueue(object : Callback {
+        client.newCall(req).enqueue(object : Callback {
 
-            override fun onFailure(call: Call, e: IOException) {
-                // ❌ DO NOTHING → will retry later
+            override fun onFailure(
+                call: Call,
+                e: IOException
+            ) {
+
+                CoroutineScope(Dispatchers.IO).launch {
+
+                    DbProvider.db.chatDao()
+                        .markReadUnsynced(messageId)
+
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
 
-                if (response.isSuccessful) {
+                response.use {
 
-                    CoroutineScope(Dispatchers.IO).launch {
-                        DbProvider.db.chatDao().markReadSynced(messageId)
+                    if (it.isSuccessful) {
+
+                        CoroutineScope(Dispatchers.IO).launch {
+                            DbProvider.db.chatDao().markReadSynced(messageId)
+                        }
+
                     }
+
                 }
             }
-        })
+            })
     }
 
     private fun createSenderMessage(messageId: String, message: String): ChatMessage{
 
+        // Full-width row (used for selection highlight)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+// Actual message bubble
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
+
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = Gravity.END
                 setMargins(40, 8, 8, 8)
             }
         }
@@ -1304,8 +1447,11 @@ class ChatActivity : AppCompatActivity() {
         container.addView(originalView)
         container.addView(englishView)
         container.addView(statusView)
-        chatContainer.addView(container)
-        scrollToBottom()
+        row.addView(container)
+        chatContainer.addView(row)
+
+        row.isClickable = true
+        row.isFocusable = true
 
         // ✅ CREATE msg FIRST
         val msg = ChatMessage(
@@ -1320,39 +1466,113 @@ class ChatActivity : AppCompatActivity() {
         msg.statusView = statusView
 
         // ✅ NOW msg is available
-        container.setOnLongClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Delete message?")
-                .setPositiveButton("Delete") { _, _ ->
-                    lifecycleScope.launch {
-                        msg.dbId?.let {
+        row.setOnLongClickListener {
 
-                            DbProvider.db.chatDao().deleteMessage(msg.messageId)
+            if (!selectionMode) {
 
-                            deleteMessageFromServer(msg.messageId)
-                        }
-                        chatContainer.removeView(container)
-                        receivedMessages.remove(msg)
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+                enterSelectionMode()
+
+            }
+
+            if (selectedMessages.contains(msg)) {
+
+                selectedMessages.remove(msg)
+
+                row.setBackgroundColor(Color.TRANSPARENT)
+
+            } else {
+
+                selectedMessages.add(msg)
+
+               row.setBackgroundColor(0x2233B5E5)
+
+            }
+
+            tvTitle.text = "${selectedMessages.size} selected"
+
+            if (selectedMessages.isEmpty()) {
+
+                exitSelectionMode()
+
+            }
+
             true
+        }
+
+       row.setOnClickListener {
+
+            if (!selectionMode) return@setOnClickListener
+
+            if (selectedMessages.contains(msg)) {
+
+                selectedMessages.remove(msg)
+
+                row.setBackgroundColor(Color.TRANSPARENT)
+
+            } else {
+
+                selectedMessages.add(msg)
+
+              row.setBackgroundColor(0x2233B5E5)
+
+            }
+
+            tvTitle.text = "${selectedMessages.size} selected"
+
+            if (selectedMessages.isEmpty()) {
+
+                exitSelectionMode()
+            }
         }
 
         return msg
     }
 
 
-    private fun updateMessageStatus(msg: ChatMessage, status: String) {
+    private fun updateMessageStatus(
+        msg: ChatMessage,
+        newStatus: String
+    ) {
+
+        val order = mapOf(
+            "PENDING" to 0,
+            "FAILED" to 0,
+            "SENT" to 1,
+            "DELIVERED" to 2,
+            "READ" to 3
+        )
+
+        val current =
+            order[msg.currentStatus] ?: 0
+
+        val incoming =
+            order[newStatus] ?: 0
+
+        // ❌ Ignore older updates
+        if (incoming < current) {
+            android.util.Log.d(
+                "CHAT_STATUS",
+                "Ignoring ${msg.currentStatus} -> $newStatus"
+            )
+            return
+        }
+        if (incoming == current) {
+            return
+        }
+        msg.currentStatus = newStatus
 
         val view = msg.statusView ?: return
 
-        when (status) {
+        when (newStatus) {
 
             "PENDING" -> {
                 view.text = "⏳"
                 view.setTextColor(Color.GRAY)
+            }
+
+            "FAILED" -> {
+                view.text = "❌"
+                view.setTextColor(Color.RED)
             }
 
             "SENT" -> {
@@ -1360,6 +1580,7 @@ class ChatActivity : AppCompatActivity() {
                 view.setTextColor(Color.GRAY)
             }
 
+            "RECEIVED",
             "DELIVERED" -> {
                 view.text = "✓✓"
                 view.setTextColor(Color.GRAY)
@@ -1370,18 +1591,34 @@ class ChatActivity : AppCompatActivity() {
                 view.setTextColor(Color.BLUE)
             }
         }
+
+        android.util.Log.d(
+            "CHAT_STATUS",
+            "${msg.messageId} UI -> $newStatus"
+        )
     }
 
     private fun createReceiverMessage(messageId: String, from: String, message: String): ChatMessage {
 
+        // Full-width row
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+// Bubble
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.START
+
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = Gravity.START
                 setMargins(8, 8, 40, 8)
             }
         }
@@ -1407,8 +1644,11 @@ class ChatActivity : AppCompatActivity() {
         container.addView(originalView)
         container.addView(englishView)
         container.addView(targetView)
-        chatContainer.addView(container)
-        scrollToBottom()
+        row.addView(container)
+        chatContainer.addView(row)
+
+        row.isClickable = true
+        row.isFocusable = true
 
         // ✅ CREATE msg FIRST
         val msg = ChatMessage(
@@ -1421,25 +1661,63 @@ class ChatActivity : AppCompatActivity() {
         )
 
         // ✅ NOW msg exists
-        container.setOnLongClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Delete message?")
-                .setPositiveButton("Delete") { _, _ ->
-                    lifecycleScope.launch {
-                        msg.dbId?.let { id ->
+        row.setOnLongClickListener {
 
-                            DbProvider.db.chatDao().deleteMessage(msg.messageId)
+            if (!selectionMode) {
 
-                            deleteMessageFromServer(msg.messageId)
+                enterSelectionMode()
 
-                        }
-                        chatContainer.removeView(container)
-                        receivedMessages.remove(msg)
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+            }
+
+            if (selectedMessages.contains(msg)) {
+
+                selectedMessages.remove(msg)
+
+              row.setBackgroundColor(Color.TRANSPARENT)
+
+            } else {
+
+                selectedMessages.add(msg)
+
+                row.setBackgroundColor(0x2233B5E5)
+
+            }
+
+            tvTitle.text = "${selectedMessages.size} selected"
+
+            if (selectedMessages.isEmpty()) {
+
+                exitSelectionMode()
+
+            }
+
             true
+        }
+
+       row.setOnClickListener {
+
+            if (!selectionMode) return@setOnClickListener
+
+            if (selectedMessages.contains(msg)) {
+
+                selectedMessages.remove(msg)
+
+               row.setBackgroundColor(Color.TRANSPARENT)
+
+            } else {
+
+                selectedMessages.add(msg)
+
+                row.setBackgroundColor(0x2233B5E5)
+
+            }
+
+            tvTitle.text = "${selectedMessages.size} selected"
+
+            if (selectedMessages.isEmpty()) {
+
+                exitSelectionMode()
+            }
         }
 
         return msg
@@ -1464,34 +1742,45 @@ class ChatActivity : AppCompatActivity() {
             .post(body)
             .build()
 
-        OkHttpClient().newCall(req).enqueue(object : Callback {
+        client.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                runOnUiThread { onResult(text) }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    onResult(text) }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val result = response.body?.string()
 
-                val translatedRaw =
-                    JSONObject(result ?: "{}")
-                        .optString("translated", text)
+                response.use {
 
-                val translated = try {
+                    val result = it.body?.string()
 
-                    if (looksEncrypted(translatedRaw)) {
-                        CryptoUtils.decrypt(translatedRaw)
-                    } else {
-                        translatedRaw
+                    val translatedRaw =
+                        JSONObject(result ?: "{}")
+                            .optString("translated", text)
+
+                    val translated = try {
+
+                        if (looksEncrypted(translatedRaw)) {
+                            CryptoUtils.decrypt(translatedRaw)
+                        } else {
+                            translatedRaw
+                        }
+
+                    } catch (e: Exception) {
+
+                        "Translation unavailable"
+
                     }
 
-                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        onResult(translated)
 
-                    "Translation unavailable"
+                    }
+
                 }
 
-                runOnUiThread {
-                    onResult(translated)
-                }
             }
         })
     }
@@ -1515,15 +1804,70 @@ class ChatActivity : AppCompatActivity() {
             .post(body)
             .build()
 
-        OkHttpClient().newCall(req).enqueue(object : Callback {
+        client.newCall(req).enqueue(object : Callback {
 
             override fun onFailure(call: Call, e: IOException) {}
 
-            override fun onResponse(call: Call, response: Response) {}
+            override fun onResponse(call: Call, response: Response) {
+
+                response.use {
+                    // nothing
+                }
+
+            }
         })
     }
 
 
+    private fun enterSelectionMode() {
+
+        selectionMode = true
+
+        spinnerTarget.visibility = View.GONE
+
+        findViewById<ImageButton>(R.id.btnTtsToggle).visibility = View.GONE
+
+        btnDeleteSelected.visibility = View.VISIBLE
+
+        btnCloseSelection.visibility = View.VISIBLE
+
+        tvTitle.text = "${selectedMessages.size} selected"
+
+    }
+
+
+    private fun exitSelectionMode() {
+
+        selectionMode = false
+        selectedMessages.forEach {
+
+            it.container.setBackgroundColor(Color.TRANSPARENT)
+
+        }
+        selectedMessages.clear()
+
+        spinnerTarget.visibility = View.VISIBLE
+
+        findViewById<ImageButton>(R.id.btnTtsToggle).visibility = View.VISIBLE
+
+        btnDeleteSelected.visibility = View.GONE
+
+        btnCloseSelection.visibility = View.GONE
+
+        receiverIdentity?.let {
+
+            val name = PhoneUtils.getDisplayName(this, it)
+
+            val number = PhoneUtils.formatInternational(it)
+
+            if (name == number)
+                tvTitle.text = number
+            else
+                tvTitle.text = "$name\n$number"
+
+        }
+
+    }
 
 
 

@@ -33,6 +33,7 @@ import android.widget.ImageView
 import android.os.Handler
 import android.os.Looper
 import androidx.core.view.WindowCompat
+import org.json.JSONArray
 
 
 data class ContactItem(
@@ -50,6 +51,7 @@ class CallActivity : AppCompatActivity() {
     private lateinit var btnVideoCall: ImageButton
     private lateinit var btnPickContact: ImageView
     private lateinit var btnDeleteNumber: ImageView
+
     private lateinit var dialerPanel: LinearLayout
     private lateinit var fabDialer: ImageView
     private lateinit var dockChats: LinearLayout
@@ -63,28 +65,34 @@ class CallActivity : AppCompatActivity() {
         callTimeoutHandler?.removeCallbacksAndMessages(null)
 
         callTimeoutHandler = Handler(Looper.getMainLooper())
-        Handler(Looper.getMainLooper()).postDelayed({
 
-
+        callTimeoutHandler?.postDelayed({
 
             val call = CallStateManager.currentCall
 
-            val isAudioConnected = call?.state == VoiceCall.State.CONNECTED
-            val isVideoConnected = CallStateManager.state == CallStateManager.State.VIDEO_CONNECTED
+            val isAudioConnected =
+                call?.state == VoiceCall.State.CONNECTED
+
+            val isVideoConnected =
+                CallStateManager.state ==
+                        CallStateManager.State.VIDEO_CONNECTED
 
             if (!(isAudioConnected || isVideoConnected)
                 && !CallStateManager.isCallEnded) {
 
                 CallStateManager.endCall(this@CallActivity)
+
                 notifyBackendEndCallSafely()
 
                 val i = Intent("ACTION_FORCE_END_CALL").apply {
                     putExtra("reason", "timeout")
                     `package` = packageName
                 }
+
                 sendBroadcast(i)
 
                 runOnUiThread {
+
                     Toast.makeText(
                         this@CallActivity,
                         "No response from user",
@@ -95,8 +103,7 @@ class CallActivity : AppCompatActivity() {
                 }
             }
 
-        }, 30000)
-
+        },30000)
     }
     private val httpClient by lazy {
         OkHttpClient.Builder()
@@ -287,6 +294,8 @@ class CallActivity : AppCompatActivity() {
         btnDeleteNumber = findViewById(R.id.btnDeleteNumber)
         dialerPanel = findViewById(R.id.dialerPanel)
         fabDialer = findViewById(R.id.fabDialer)
+
+
 
 
         val dragView = dialerPanel // 🔥 entire panel draggable
@@ -495,6 +504,7 @@ class CallActivity : AppCompatActivity() {
         btnDeleteNumber.setOnClickListener {
             val text = edtPhoneNumber.text.toString()
             if (text.isNotEmpty()) edtPhoneNumber.setText(text.dropLast(1))
+
         }
 
         val dialerGrid = findViewById<GridLayout>(R.id.dialerGrid)
@@ -532,6 +542,8 @@ class CallActivity : AppCompatActivity() {
                 bottomDock.visibility = View.VISIBLE // 🔥 show dock back
             }
         }
+
+
     }
 
 
@@ -555,6 +567,7 @@ class CallActivity : AppCompatActivity() {
             }
 
             loadPhoneContacts()
+            downloadRegisteredUsers()
         }
     }
 
@@ -787,6 +800,80 @@ class CallActivity : AppCompatActivity() {
         Log.d("DEBUG", "Loaded contacts: ${contactsList.size}")
     }
 
+
+    private fun downloadRegisteredUsers() {
+
+        if (contactsList.isEmpty()) return
+
+        val json = JSONObject()
+
+        val arr = JSONArray()
+
+        contactsList.forEach {
+
+            arr.put(
+                PhoneUtils.normalizeIdentity(it.number)
+            )
+
+        }
+
+        json.put("numbers", arr)
+
+        httpPost(
+            "${NetworkConfig.BASE_URL}/registered-users",
+            json
+        ) { ok, response, _ ->
+
+            if (!ok) return@httpPost
+
+            try {
+
+                val registeredArray =
+                    response.getJSONArray("registered")
+
+                val registeredSet = mutableSetOf<String>()
+
+                for (i in 0 until registeredArray.length()) {
+
+                    registeredSet.add(
+                        PhoneUtils.normalizeIdentity(
+                            registeredArray.getString(i)
+                        )
+                    )
+
+                }
+
+                RegisteredUserCache.save(
+                    this,
+                    registeredSet
+                )
+
+                android.util.Log.d(
+                    "REGISTERED_USERS",
+                    registeredSet.toString()
+                )
+
+                runOnUiThread {
+
+                    if (searchBar.text.toString().trim().isNotEmpty()) {
+
+                        searchBar.setText(searchBar.text)
+
+                    }
+
+                }
+
+            } catch (e: Exception) {
+
+                e.printStackTrace()
+
+            }
+
+        }
+
+    }
+
+
     private fun digitsOnly(number: String): String {
         return number.replace("[^0-9]".toRegex(), "")
     }
@@ -874,13 +961,16 @@ class CallActivity : AppCompatActivity() {
 
                 val status = json.optString("status")
                 if (status == "not_registered") {
+
                     runOnUiThread {
-                        Toast.makeText(
+
+                        InviteUtils.invite(
                             this@CallActivity,
-                            "User not registered. Invite them to join.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                            PhoneUtils.normalizeIdentity(targetNumber)
+                        )
+
                     }
+
                     isCalling = false
                     return@httpPost
                 }
@@ -1113,13 +1203,16 @@ class CallActivity : AppCompatActivity() {
             val status = json.optString("status")
 
             if (status == "not_registered") {
+
                 runOnUiThread {
-                    Toast.makeText(
+
+                    InviteUtils.invite(
                         this@CallActivity,
-                        "User not registered for video call",
-                        Toast.LENGTH_LONG
-                    ).show()
+                        PhoneUtils.normalizeIdentity(normalized)
+                    )
+
                 }
+
                 isCalling = false
                 return@httpPost
             }
@@ -1223,6 +1316,7 @@ class CallActivity : AppCompatActivity() {
                         // Set number WITHOUT country code
                         val national = parsed.nationalNumber.toString()
                         edtPhoneNumber.setText(national)
+
 
                     } catch (e: Exception) {
                         edtPhoneNumber.setText(rawNumber.replace("[^0-9]".toRegex(), ""))
@@ -1374,6 +1468,8 @@ class CallActivity : AppCompatActivity() {
             }
         }
     }
+
+
 
     override fun onDestroy() {
         super.onDestroy()

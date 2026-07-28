@@ -13,11 +13,12 @@
     <!-- Content -->
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/topAppBar"
-        android:layout_width="156dp"
-        android:layout_height="88dp"
+        android:layout_width="wrap_content"
+        android:layout_height="76dp"
+        android:layout_gravity="center_horizontal"
         android:elevation="4dp"
         android:paddingTop="12dp"
-        android:paddingBottom="12dp"
+        android:paddingBottom="10dp"
         app:logo="@drawable/ic_app_logo"
         app:title="PrimeTalker"
         app:titleCentered="true"
@@ -27,7 +28,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginTop="?attr/actionBarSize"
-        android:padding="26dp"
+        android:padding="16dp"
         android:fillViewport="true">
 
         <LinearLayout
@@ -40,165 +41,241 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Talk Across Languages"
-                android:textColor="#FF9800"
+                android:text="Translate Instantly"
+                android:textColor="@color/text_primary"
+                android:textSize="24sp"
                 android:textStyle="bold"
-                android:textSize="18sp"
-                android:layout_marginBottom="20dp"/>
+                android:layout_marginBottom="10dp"/>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="25dp"
+                android:text="Voice • Text • Calls"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
 
             <!-- Language Selection Row -->
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardCornerRadius="20dp"
-                app:cardElevation="2dp"
+                app:cardElevation="3dp"
                 app:strokeWidth="1dp"
                 app:strokeColor="#E5E7EB"
+                android:backgroundTint="@android:color/white"
                 android:layout_marginBottom="20dp"
-                android:padding="10dp">
+                android:padding="16dp">
 
                 <LinearLayout
-                    android:orientation="horizontal"
-                    android:gravity="center"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal">
 
-                    <Spinner
-                        android:id="@+id/spinnerSource"
+                    <LinearLayout
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:background="@color/cardview_light_background"
-                        android:layout_weight="1"/>
+                        android:layout_height="52dp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="#EEEEEE"
+                        android:paddingStart="2dp">
 
+
+
+                        <Spinner
+                            android:id="@+id/spinnerSource"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:spinnerMode="dropdown"
+                            android:background="@drawable/bg_language_selector"
+                            android:paddingStart="28dp"
+                            android:paddingEnd="14dp" />
+                    </LinearLayout>
                     <ImageView
                         android:id="@+id/btnSwap"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:src="@drawable/ic_swap"
-                        android:padding="8dp"
-                        android:contentDescription="Swap"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        app:tint="@color/purple_500"
-                        android:layout_marginHorizontal="8dp"/>
+                        android:layout_width="56dp"
+                        android:layout_height="56dp"
+                        android:layout_marginHorizontal="8dp"
+                        android:background="@drawable/circle_bg"
 
-                    <Spinner
-                        android:id="@+id/spinnerTarget"
+                        android:contentDescription="Swap"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_swap" />
+
+                    <LinearLayout
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:background="@color/cardview_light_background"
-                        android:layout_weight="1"/>
+                        android:layout_height="52dp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="#EEEEEE"
+                        android:paddingStart="2dp">
+
+
+
+                        <Spinner
+                            android:id="@+id/spinnerTarget"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:spinnerMode="dropdown"
+                            android:background="@drawable/bg_language_selector"
+                            android:paddingStart="28dp"
+                            android:paddingEnd="14dp"/>
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
             <!-- Input Box -->
-            <com.google.android.material.textfield.TextInputLayout
+            <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="Enter Text..."
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                app:boxBackgroundColor="#F1F5F9"
-                app:boxCornerRadiusTopStart="18dp"
-                app:boxCornerRadiusTopEnd="18dp"
-                app:boxCornerRadiusBottomStart="18dp"
-                app:boxCornerRadiusBottomEnd="18dp"
-                app:boxStrokeColor="@android:color/transparent">
+                android:layout_height="wrap_content">
 
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/inputEditText"
+                <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
-                    android:layout_height="120dp"
-                    android:gravity="top"
-                    android:textColor="#111827"
-                    android:textSize="16sp"
-                    android:padding="14dp"/>
-            </com.google.android.material.textfield.TextInputLayout>
+                    android:layout_height="wrap_content"
+                    android:hint="Type or paste text..."
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    app:boxBackgroundColor="#F1F5F9"
+                    app:boxCornerRadiusTopStart="18dp"
+                    app:boxCornerRadiusTopEnd="18dp"
+                    app:boxCornerRadiusBottomStart="18dp"
+                    app:boxCornerRadiusBottomEnd="18dp"
+                    app:boxStrokeColor="@android:color/transparent">
 
-            <!-- OR + Mic -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:layout_marginTop="16dp">
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/inputEditText"
+                        android:layout_width="match_parent"
+                        android:layout_height="130dp"
+                        android:textSize="16sp"
+                        android:maxLength="5000"
+                        android:inputType="textMultiLine"
+                        android:maxLines="10"
+                        android:scrollbars="vertical"
+                        android:overScrollMode="always"
+                        android:gravity="top|start"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="20dp"
+                        android:paddingBottom="40dp"/>
+                </com.google.android.material.textfield.TextInputLayout>
 
-                <TextView
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="OR Speak"
-                    android:textColor="#000000"
-                    android:textSize="16sp"
-                    android:textStyle="bold"
-                    android:layout_marginBottom="8dp"/>
+                    android:layout_gravity="bottom|end"
+                    android:layout_marginEnd="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:orientation="horizontal">
 
-                <com.google.android.material.floatingactionbutton.FloatingActionButton
-                    android:id="@+id/btnVoice"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:src="@drawable/ic_mic_on"
-                    app:tint="@android:color/white"
-                    app:backgroundTint="#4CAF50"
-                    android:contentDescription="Voice Input"/>
-            </LinearLayout>
+                    <ImageButton
+                        android:id="@+id/btnVoice"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="@android:color/transparent"
+                        android:src="@drawable/ic_mic_on"
+                        android:contentDescription="Voice input"
+                        app:tint="@color/primary"/>
 
-            <!-- Buttons -->
-            <LinearLayout
-                android:layout_width="match_parent"
+                    <ImageButton
+                        android:id="@+id/btnTranslate"
+                        android:contentDescription="Translate"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="@android:color/transparent"
+                        android:src="@android:drawable/ic_menu_send"
+                        app:tint="@color/primary"/>
+                </LinearLayout>
+
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/txtCharCount"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center"
-                android:layout_marginTop="20dp">
+                android:layout_gravity="end"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="8dp"
+                android:text="0 characters"
+                android:textSize="12sp"
+                android:textColor="#6B7280"/>
 
-                <Button
-                    android:id="@+id/btnTranslate"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Translate"
-                    android:backgroundTint="#4CAF50"
-                    android:textColor="@android:color/white"
-                    android:textStyle="bold"/>
 
-                <Space
-                    android:layout_width="12dp"
-                    android:layout_height="match_parent"/>
 
-                <Button
-                    android:id="@+id/btnSpeakOut"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Speak Out"
-                    android:backgroundTint="@color/purple_500"
-                    android:textColor="@android:color/white"
-                    android:textStyle="bold"/>
-            </LinearLayout>
 
             <!-- Output Box -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="6dp"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="1dp"
                 android:padding="16dp">
 
-                <TextView
-                    android:id="@+id/outputTextView"
+                <RelativeLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="Translation will appear here"
-                    android:textColor="#FF9800"
-                    android:textSize="18sp" />
+                    android:layout_height="130dp">
+
+
+                    <ScrollView
+                        android:id="@+id/outputScroll"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:paddingStart="16dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="20dp"
+                        android:paddingBottom="8dp">
+
+                        <TextView
+                            android:id="@+id/outputTextView"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Ready to translate"
+                            android:textSize="18sp"
+                            android:paddingBottom="40dp"
+                            android:textColor="@color/text_secondary"/>
+                    </ScrollView>
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_alignParentBottom="true"
+                        android:layout_marginEnd="12dp"
+                        android:layout_marginBottom="6dp"
+                        android:orientation="horizontal">
+
+                        <ImageButton
+                            android:id="@+id/btnCopy"
+                            android:contentDescription="Copy translation"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:scaleType="fitCenter"
+                            android:background="@android:color/transparent"
+                            android:src="@drawable/btn_copy"
+                            />
+
+                        <ImageButton
+                            android:id="@+id/btnSpeakOut"
+                            android:contentDescription="Speak translation"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:background="@android:color/transparent"
+                            android:src="@android:drawable/ic_lock_silent_mode_off"
+                            app:tint="@color/primary"/>
+
+                    </LinearLayout>
+
+                </RelativeLayout>
                 <!-- 🔹 NEW CALL BUTTON -->
 
             </com.google.android.material.card.MaterialCardView>
-            <Button
-                android:id="@+id/btnOpenCall"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text=" Call " />
+
 
 
 

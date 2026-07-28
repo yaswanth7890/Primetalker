@@ -16,7 +16,10 @@ import androidx.cardview.widget.CardView
 import org.json.JSONObject
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.WindowCompat
-
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import de.hdodenhof.circleimageview.CircleImageView
+import com.yalantis.ucrop.UCrop
+import java.io.File
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -26,9 +29,10 @@ class SettingsActivity : AppCompatActivity() {
 
 
     private lateinit var imgProfile: ImageView
-    private lateinit var edtProfileName: EditText
+
     private lateinit var valueName: TextView
     private lateinit var launcher: ActivityResultLauncher<String>
+    private lateinit var cropLauncher: ActivityResultLauncher<Intent>
 
     private lateinit var dockChats: LinearLayout
     private lateinit var dockTranslate: LinearLayout
@@ -37,7 +41,9 @@ class SettingsActivity : AppCompatActivity() {
 
 
 
-    private val languages = listOf("English",
+    private val languages = listOf(
+
+        "English",
         "Hindi",
         "Telugu",
         "Tamil",
@@ -48,17 +54,80 @@ class SettingsActivity : AppCompatActivity() {
         "Gujarati",
         "Punjabi",
         "Urdu",
+
+        "Arabic",
+        "Chinese",
+        "Japanese",
+        "Korean",
+
         "Spanish",
         "French",
         "German",
         "Italian",
         "Portuguese",
-        "Arabic",
-        "Japanese",
-        "Korean",
-        "Chinese"
+
+        "Russian",
+        "Turkish",
+        "Dutch",
+        "Polish",
+
+        "Indonesian",
+        "Malay",
+        "Thai",
+        "Vietnamese",
+        "Filipino",
+        "Swahili",
+
+        "Swedish",
+        "Norwegian",
+        "Danish",
+        "Finnish",
+
+        "Czech",
+        "Slovak",
+        "Romanian",
+        "Hungarian",
+        "Greek",
+
+        "Ukrainian",
+        "Hebrew",
+        "Bulgarian",
+        "Croatian",
+        "Serbian",
+        "Slovenian",
+
+        "Lithuanian",
+        "Latvian",
+        "Estonian",
+
+        "Catalan",
+        "Basque",
+
+        "Persian",
+        "Nepali",
+        "Sinhala",
+        "Burmese",
+        "Khmer",
+        "Lao",
+        "Mongolian",
+
+        "Georgian",
+        "Armenian",
+        "Azerbaijani",
+        "Kazakh",
+        "Uzbek",
+
+        "Afrikaans",
+        "Albanian",
+        "Icelandic",
+        "Irish",
+        "Welsh",
+        "Maltese",
+        "Macedonian",
+        "Galician"
     )
     private val languageMap = mapOf(
+
         "English" to "en",
         "Hindi" to "hi",
         "Telugu" to "te",
@@ -70,15 +139,77 @@ class SettingsActivity : AppCompatActivity() {
         "Gujarati" to "gu",
         "Punjabi" to "pa",
         "Urdu" to "ur",
+
+        "Arabic" to "ar",
+        "Chinese" to "zh",
+        "Japanese" to "ja",
+        "Korean" to "ko",
+
         "Spanish" to "es",
         "French" to "fr",
         "German" to "de",
         "Italian" to "it",
         "Portuguese" to "pt",
-        "Arabic" to "ar",
-        "Japanese" to "ja",
-        "Korean" to "ko",
-        "Chinese" to "zh"
+
+        "Russian" to "ru",
+        "Turkish" to "tr",
+        "Dutch" to "nl",
+        "Polish" to "pl",
+
+        "Indonesian" to "id",
+        "Malay" to "ms",
+        "Thai" to "th",
+        "Vietnamese" to "vi",
+        "Filipino" to "fil",
+        "Swahili" to "sw",
+
+        "Swedish" to "sv",
+        "Norwegian" to "no",
+        "Danish" to "da",
+        "Finnish" to "fi",
+
+        "Czech" to "cs",
+        "Slovak" to "sk",
+        "Romanian" to "ro",
+        "Hungarian" to "hu",
+        "Greek" to "el",
+
+        "Ukrainian" to "uk",
+        "Hebrew" to "he",
+        "Bulgarian" to "bg",
+        "Croatian" to "hr",
+        "Serbian" to "sr",
+        "Slovenian" to "sl",
+
+        "Lithuanian" to "lt",
+        "Latvian" to "lv",
+        "Estonian" to "et",
+
+        "Catalan" to "ca",
+        "Basque" to "eu",
+
+        "Persian" to "fa",
+        "Nepali" to "ne",
+        "Sinhala" to "si",
+        "Burmese" to "my",
+        "Khmer" to "km",
+        "Lao" to "lo",
+        "Mongolian" to "mn",
+
+        "Georgian" to "ka",
+        "Armenian" to "hy",
+        "Azerbaijani" to "az",
+        "Kazakh" to "kk",
+        "Uzbek" to "uz",
+
+        "Afrikaans" to "af",
+        "Albanian" to "sq",
+        "Icelandic" to "is",
+        "Irish" to "ga",
+        "Welsh" to "cy",
+        "Maltese" to "mt",
+        "Macedonian" to "mk",
+        "Galician" to "gl"
     )
 
 
@@ -117,11 +248,11 @@ class SettingsActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_settings)
 
-        spinnerLang = findViewById(R.id.spinnerPreferredLang)
+        val txtLanguage = findViewById<TextView>(R.id.spinnerPreferredLang)
 
 
         imgProfile = findViewById(R.id.imgProfile)
-        edtProfileName = findViewById(R.id.edtProfileName)
+
         valueName = findViewById(R.id.tvName)
 
         dockChats = findViewById(R.id.dock_chats_layout)
@@ -136,42 +267,43 @@ class SettingsActivity : AppCompatActivity() {
         dockTranslate.setOnClickListener { startActivity(Intent(this, MainActivity::class.java)) }
 
         // Language spinner
-        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, languages) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val view = super.getView(position, convertView, parent) as TextView
-                view.setTextColor(Color.BLACK)
-                view.setBackgroundColor(Color.WHITE)
-                return view
-            }
+        // Current language
 
-            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val view = super.getDropDownView(position, convertView, parent) as TextView
-                view.setTextColor(Color.BLACK)
-                view.setBackgroundColor(Color.WHITE)
-                return view
-            }
-        }
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        spinnerLang.adapter = adapter
-        spinnerLang.setSelection(languages.indexOfFirst { languageMap[it] == preferredLanguage }.coerceAtLeast(0))
-        spinnerLang.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            var firstCall = true
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+        txtLanguage.text =
+            languages.firstOrNull {
+                languageMap[it] == preferredLanguage
+            } ?: "English"
 
-                if (firstCall) { firstCall = false; return }
-                val selectedCode = languageMap[languages[position]] ?: "en"
 
-                if (selectedCode != preferredLanguage) {
-                    LangManager.setLanguage(this@SettingsActivity, selectedCode)
-                    preferredLanguage = selectedCode
+        findViewById<LinearLayout>(R.id.layoutLanguage).setOnClickListener {
 
-                }
-                val identity = prefs.getString("identity", "")!!
+            LanguagePickerDialog.show(
+
+                this,
+
+                "Select Call Language",
+
+                languages
+
+            ) { selectedLanguage ->
+
+                txtLanguage.text = selectedLanguage
+
+                val selectedCode =
+                    languageMap[selectedLanguage] ?: "en"
+
+                preferredLanguage = selectedCode
+
+                val identity = prefs
+                    .getString("identity", "")!!
                     .replace("[^0-9]".toRegex(), "")
 
                 val json = JSONObject().apply {
+
                     put("identity", identity)
+
                     put("preferredLang", selectedCode)
+
                 }
 
                 httpPost(
@@ -180,7 +312,7 @@ class SettingsActivity : AppCompatActivity() {
                 ) { _, _, _ -> }
 
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+
         }
 
 
@@ -212,28 +344,140 @@ class SettingsActivity : AppCompatActivity() {
         }
 
 
+        cropLauncher =
+            registerForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { result ->
 
+                if (result.resultCode == RESULT_OK) {
+
+                    val resultUri =
+                        com.yalantis.ucrop.UCrop
+                            .getOutput(result.data!!)
+
+                    resultUri?.let {
+
+                        imgProfile.setImageURI(it)
+
+                        profileUri = it.toString()
+                    }
+                }
+            }
+
+        findViewById<TextView>(R.id.rowHelp).setOnClickListener {
+
+            startActivity(
+                Intent(this, HelpActivity::class.java)
+            )
+
+        }
+
+        findViewById<TextView>(R.id.rowRate).setOnClickListener {
+
+            try {
+
+                startActivity(
+
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("market://details?id=$packageName")
+                    )
+
+                )
+
+            } catch (e: Exception) {
+
+                startActivity(
+
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(
+                            "https://play.google.com/store/apps/details?id=$packageName"
+                        )
+                    )
+
+                )
+
+            }
+
+        }
+
+
+        findViewById<TextView>(R.id.rowPrivacy).setOnClickListener {
+
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://sites.google.com/view/prime-talker-privacy-policy/home")
+            )
+
+            startActivity(intent)
+
+        }
+
+
+        findViewById<TextView>(R.id.rowTerms).setOnClickListener {
+
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://sites.google.com/view/prime-talker-privacy-policy/terms-conditions")
+                )
+            )
+
+        }
+
+
+        findViewById<TextView>(R.id.rowAbout).setOnClickListener {
+
+            startActivity(
+                Intent(this, AboutActivity::class.java)
+            )
+
+        }
 
 
         // Profile image
         launcher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
             uri?.let {
 
-                // 🔥 Persist permission (VERY IMPORTANT)
-                try {
-                    contentResolver.takePersistableUriPermission(
-                        it,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                val destinationUri = Uri.fromFile(
+                    File(
+                        cacheDir,
+                        "profile_crop.jpg"
                     )
-                } catch (_: Exception) {}
+                )
 
-                imgProfile.setImageURI(it)
-                profileUri = it.toString()
+                val options = UCrop.Options()
+
+                options.setCircleDimmedLayer(true)
+                options.setShowCropFrame(false)
+                options.setShowCropGrid(false)
+                options.setHideBottomControls(true)
+
+                options.setToolbarTitle("Crop Photo")
+
+                options.setToolbarColor(Color.WHITE)
+                options.setStatusBarColor(Color.WHITE)
+                options.setToolbarWidgetColor(Color.BLACK)
+
+                options.setRootViewBackgroundColor(Color.BLACK)
+
+                val intent =
+                    UCrop.of(it, destinationUri)
+                        .withAspectRatio(1f, 1f)
+                        .withMaxResultSize(800, 800)
+                        .withOptions(options)
+                        .getIntent(this)
+
+                intent.setClass(this, MyUCropActivity::class.java)
+
+                cropLauncher.launch(intent)
+
             }
         }
 
         imgProfile.setOnClickListener {
-            showImagePreview()
+            showProfileImageOptions()
         }
 
         profileUri?.let {
@@ -244,9 +488,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        // Profile name
-        edtProfileName.setText(profileName)
-        valueName.text = profileName
+
+        loadProfileFromServer()
 
         findViewById<ImageView>(R.id.btnEditProfileTop).setOnClickListener {
             showEditProfileDialog()
@@ -258,7 +501,7 @@ class SettingsActivity : AppCompatActivity() {
 
 
 // Delete Account
-        findViewById<Button>(R.id.btnDeleteAccount).setOnClickListener {
+        findViewById<TextView>(R.id.btnDeleteAccount).setOnClickListener {
 
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                 .setTitle("Delete Account")
@@ -323,7 +566,7 @@ class SettingsActivity : AppCompatActivity() {
                 .show()
         }
         // Logout
-        findViewById<Button>(R.id.btnLogout).setOnClickListener {
+        findViewById<TextView>(R.id.btnLogout).setOnClickListener {
 
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                 .setTitle("Logout")
@@ -351,24 +594,119 @@ class SettingsActivity : AppCompatActivity() {
     private fun showImagePreview() {
 
         val dialog = Dialog(this)
+
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+
         dialog.setContentView(R.layout.dialog_image_preview)
 
-        val img = dialog.findViewById<ImageView>(R.id.imgPreview)
+        dialog.window?.apply {
+
+            setBackgroundDrawableResource(android.R.color.transparent)
+
+            setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val root =
+            dialog.findViewById<FrameLayout>(R.id.previewRoot)
+
+        val img =
+            dialog.findViewById<CircleImageView>(R.id.imgPreview)
 
         profileUri?.let {
             img.setImageURI(Uri.parse(it))
         } ?: img.setImageResource(R.drawable.ic_user_placeholder)
 
-        dialog.show()
+        root.setOnClickListener {
+            dialog.dismiss()
+        }
 
-        dialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        img.setOnClickListener {
+            // do nothing
+        }
+
+        dialog.show()
     }
 
 
+    private fun showProfileImageOptions() {
 
+        val options = arrayOf(
+            "View Photo",
+            "Change Photo",
+            "Remove Photo"
+        )
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Profile Photo")
+            .setItems(options) { _, which ->
+
+                when(which) {
+
+                    0 -> showImagePreview()
+
+                    1 -> launcher.launch("image/*")
+
+                    2 -> {
+
+                        profileUri = null
+
+                        imgProfile.setImageResource(
+                            R.drawable.ic_user_placeholder
+                        )
+
+                        Toast.makeText(
+                            this,
+                            "Profile photo removed",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun loadProfileFromServer() {
+
+        val identity =
+            prefs.getString("identity", "")!!
+                .replace("[^0-9]".toRegex(), "")
+
+        httpGet(
+            "${NetworkConfig.BASE_URL}/profile?identity=$identity"
+        ) { success, response ->
+
+            if (!success || response == null) return@httpGet
+
+            try {
+
+                val json = JSONObject(response)
+
+                if (json.getBoolean("ok")) {
+
+                    val profile =
+                        json.getJSONObject("profile")
+
+                    val name =
+                        profile.optString(
+                            "display_name",
+                            ""
+                        )
+
+                    if (name.isNotBlank()) {
+
+                        profileName = name
+
+                        valueName.text = name
+                    }
+                }
+
+            } catch (_: Exception) {
+            }
+        }
+    }
 
 
 
@@ -393,41 +731,91 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showEditProfileDialog() {
 
-        val dialog = android.app.Dialog(this)
+        val dialog = Dialog(this)
+
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.setContentView(R.layout.dialog_edit_profile)
-
-        val img = dialog.findViewById<ImageView>(R.id.imgEditProfile)
-        val edtName = dialog.findViewById<EditText>(R.id.edtEditName)
-        val tvPhone = dialog.findViewById<TextView>(R.id.tvEditPhone)
-        val btnSave = dialog.findViewById<Button>(R.id.btnSaveProfile)
-
-        // Load data
-        edtName.setText(profileName)
-        tvPhone.text = prefs.getString("user_phone", "")
-
-        profileUri?.let {
-            img.setImageURI(Uri.parse(it))
-        }
-
-        // Change image
-        img.setOnClickListener {
-            launcher.launch("image/*")
-        }
-
-        // Save
-        btnSave.setOnClickListener {
-            profileName = edtName.text.toString()
-            valueName.text = profileName
-            edtProfileName.setText(profileName)
-            dialog.dismiss()
-        }
-
-        dialog.show()
-
         dialog.window?.setLayout(
             (resources.displayMetrics.widthPixels * 0.9).toInt(),
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+
+            setLayout(
+                (resources.displayMetrics.widthPixels * 0.9).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val edtName =
+            dialog.findViewById<EditText>(R.id.edtEditName)
+
+        val btnSave =
+            dialog.findViewById<Button>(R.id.btnSaveProfile)
+
+        edtName.setText(profileName)
+
+        btnSave.setOnClickListener {
+
+            profileName =
+                edtName.text.toString().trim()
+
+            valueName.text = profileName
+
+            val identity =
+                prefs.getString("identity", "")!!
+                    .replace("[^0-9]".toRegex(), "")
+
+            val json = JSONObject().apply {
+
+                put(
+                    "identity",
+                    identity
+                )
+
+                put(
+                    "displayName",
+                    profileName
+                )
+
+                put(
+                    "profileImgUrl",
+                    ""
+                )
+            }
+
+            httpPost(
+                "${NetworkConfig.BASE_URL}/profile/update",
+                json
+            ) { success, _, _ ->
+
+                runOnUiThread {
+
+                    if (success) {
+
+                        Toast.makeText(
+                            this,
+                            "Profile updated",
+                            Toast.LENGTH_SHORT
+                        ).show()
+
+                    } else {
+
+                        Toast.makeText(
+                            this,
+                            "Update failed",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+
+            dialog.dismiss()
+        }
+
+        dialog.show()
     }
 
     private fun httpPost(
@@ -457,6 +845,50 @@ class SettingsActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     callback(false, -1, e.message)
+                }
+            }
+        }.start()
+    }
+
+
+    private fun httpGet(
+        url: String,
+        callback: (success: Boolean, response: String?) -> Unit
+    ) {
+        Thread {
+            try {
+
+                val conn =
+                    java.net.URL(url).openConnection()
+                            as java.net.HttpURLConnection
+
+                conn.requestMethod = "GET"
+
+                val code = conn.responseCode
+
+                val stream =
+                    if (code in 200..299)
+                        conn.inputStream
+                    else
+                        conn.errorStream
+
+                val response =
+                    stream?.bufferedReader()?.readText()
+
+                runOnUiThread {
+                    callback(
+                        code in 200..299,
+                        response
+                    )
+                }
+
+            } catch (e: Exception) {
+
+                runOnUiThread {
+                    callback(
+                        false,
+                        null
+                    )
                 }
             }
         }.start()

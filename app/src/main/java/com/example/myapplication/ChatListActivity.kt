@@ -25,6 +25,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import android.view.ViewGroup
 import androidx.core.view.WindowCompat
+import org.json.JSONArray
+import org.json.JSONObject
 
 
 class ChatListActivity : AppCompatActivity() {
@@ -40,6 +42,9 @@ class ChatListActivity : AppCompatActivity() {
     private lateinit var dockSettings: LinearLayout
     private var fullChatList: List<ChatListItem> = listOf()
     private var fullContactList: List<String> = listOf()
+
+    private var emptyToastShown = false
+    private val httpClient = okhttp3.OkHttpClient()
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             loadChats()
@@ -54,7 +59,11 @@ class ChatListActivity : AppCompatActivity() {
         setContentView(R.layout.activity_chat_list)
 
         recycler = findViewById(R.id.chatListRecycler)
+
         recycler.layoutManager = LinearLayoutManager(this)
+
+        recycler.setHasFixedSize(true)
+        recycler.setItemViewCacheSize(20)
 
         // -------- Dock --------
         dockChats = findViewById(R.id.dock_chats_layout)
@@ -113,7 +122,8 @@ class ChatListActivity : AppCompatActivity() {
 
         recycler.adapter = adapter
 
-
+        (recycler.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)
+            ?.supportsChangeAnimations = false
         val etSearch = findViewById<EditText>(R.id.etSearch)
 
         etSearch.addTextChangedListener { text ->
@@ -360,6 +370,9 @@ class ChatListActivity : AppCompatActivity() {
     }
 
 
+
+
+
     private fun showNewChatDialog() {
         var selectedNumber: String? = null
         val dialogView = layoutInflater.inflate(R.layout.dialog_new_chat, null)
@@ -378,10 +391,21 @@ class ChatListActivity : AppCompatActivity() {
             onDeleteClick = {},
             onItemClick = { number ->
 
-                selectedNumber = PhoneUtils.normalizeIdentity(number)
+
 
                 // 🔥 DIRECT CHECK WHEN CLICKED
-                checkUserRegistered(selectedNumber!!)
+                selectedNumber = PhoneUtils.normalizeIdentity(number)
+
+                if (
+                    RegisteredUserCache.isRegistered(
+                        this@ChatListActivity,
+                        selectedNumber!!
+                    )
+                ) {
+
+                    checkUserRegistered(selectedNumber!!)
+
+                }
             },
             showCallIcons = false
         )
@@ -407,6 +431,7 @@ class ChatListActivity : AppCompatActivity() {
             .create()
 
         dialog.show()
+
         val window = dialog.window
         val displayMetrics = resources.displayMetrics
 
@@ -473,9 +498,10 @@ class ChatListActivity : AppCompatActivity() {
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             fullContactList = loadContacts()
+
         }
         lifecycleScope.launch {
-            ChatHistorySync.sync(this@ChatListActivity, myIdentity)
+
             loadChats()
 
         }
@@ -511,11 +537,21 @@ class ChatListActivity : AppCompatActivity() {
             adapter.submitList(cleanList)
 
             if (chats.isEmpty()) {
-                Toast.makeText(
-                    this@ChatListActivity,
-                    "No chats yet. Tap + to start one",
-                    Toast.LENGTH_SHORT
-                ).show()
+
+                if (!emptyToastShown) {
+
+                    emptyToastShown = true
+
+                    Toast.makeText(
+                        this@ChatListActivity,
+                        "No chats yet. Tap + to start one",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+            } else {
+
+                emptyToastShown = false
             }
         }
     }
@@ -532,7 +568,11 @@ class ChatListActivity : AppCompatActivity() {
     private fun confirmDeleteChat(peer: String) {
         AlertDialog.Builder(this)
             .setTitle("Delete chat?")
-            .setMessage("This will delete all messages with $peer")
+            .setMessage(
+                "This will delete all messages with ${
+                    PhoneUtils.getDisplayName(this, peer)
+                }"
+            )
             .setPositiveButton("Delete") { _, _ ->
                 lifecycleScope.launch {
                     DbProvider.db.chatDao().deleteChat(myIdentity, peer)
@@ -546,7 +586,37 @@ class ChatListActivity : AppCompatActivity() {
 
 
     private fun checkUserRegistered(number: String) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
 
+        val network = cm.activeNetwork
+
+        val capabilities = network?.let {
+            cm.getNetworkCapabilities(it)
+        }
+
+        if (capabilities == null ||
+            !capabilities.hasCapability(
+                android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
+            )
+        ) {
+
+            InviteUtils.invite(this, number)
+
+            return
+        }
+
+        val active = cm.activeNetworkInfo
+
+        if (active == null || !active.isConnected) {
+
+            InviteUtils.invite(
+                this,
+                number
+            )
+
+            return
+        }
         val from = myIdentity
 
         val normalized = PhoneUtils.normalizeIdentity(number)
@@ -565,7 +635,7 @@ class ChatListActivity : AppCompatActivity() {
             )
             .build()
 
-        okhttp3.OkHttpClient().newCall(request).enqueue(object : okhttp3.Callback {
+        httpClient.newCall(request).enqueue(object : okhttp3.Callback {
 
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                 runOnUiThread {
@@ -575,23 +645,54 @@ class ChatListActivity : AppCompatActivity() {
 
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
 
-                val body = response.body?.string()
-                val res = org.json.JSONObject(body ?: "{}")
+                val body = response.body?.string().orEmpty()
+
+                if (!response.isSuccessful) {
+
+                    runOnUiThread {
+
+                        InviteUtils.invite(
+                            this@ChatListActivity,
+                            number
+                        )
+
+                    }
+
+                    return
+                }
+
+                val res = try {
+
+                    JSONObject(body)
+
+                } catch (e: Exception) {
+
+                    runOnUiThread {
+
+                        InviteUtils.invite(
+                            this@ChatListActivity,
+                            number
+                        )
+
+                    }
+
+                    return
+                }
 
                 val status = res.optString("status")
 
                 runOnUiThread {
 
                     if (status == "not_registered") {
-                        Toast.makeText(
-                            this@ChatListActivity,
-                            "User not on app. Invite them.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+
+                        InviteUtils.invite(this@ChatListActivity,number)
+
                     } else {
+
                         val i = Intent(this@ChatListActivity, ChatActivity::class.java)
                         i.putExtra("peer_identity", PhoneUtils.normalizeIdentity(number))
                         startActivity(i)
+
                     }
                 }
             }
@@ -609,6 +710,9 @@ class ChatListActivity : AppCompatActivity() {
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        lifecycleScope.launch {
+            ChatHistorySync.sync(this@ChatListActivity, myIdentity)
+        }
     }
 
 
@@ -617,7 +721,12 @@ class ChatListActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        unregisterReceiver(refreshReceiver)
+        try {
+
+            unregisterReceiver(refreshReceiver)
+
+        } catch (_: IllegalArgumentException) {
+        }
     }
 
 

@@ -7,7 +7,10 @@ import org.json.JSONObject
 
 object ChatNetwork {
 
-
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
     fun send(
         messageId: String,
         from: String,
@@ -15,10 +18,7 @@ object ChatNetwork {
         text: String
     ) {
 
-        val client = OkHttpClient.Builder()
-            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+
 
         val json = JSONObject().apply {
             put("messageId", messageId)
@@ -37,23 +37,26 @@ object ChatNetwork {
                 .post(body)
                 .build()
 
-        val response = try {
-            client.newCall(req).execute()
+        try {
+
+            client.newCall(req).execute().use { response ->
+
+                val bodyStr = response.body?.string() ?: "{}"
+
+                JSONObject(bodyStr)
+
+                if (!response.isSuccessful) {
+                    throw Exception("Send failed")
+                }
+
+            }
+
         } catch (e: Exception) {
+
             throw Exception("Network failed")
-        }
-        val bodyStr = response.body?.string() ?: "{}"
-        val responseJson = JSONObject(bodyStr)
 
-        val delivered = responseJson.optBoolean("delivered", false)
-
-        if (!response.isSuccessful) {
-            throw Exception("Send failed")
         }
 
-// 🔥 IMPORTANT FIX
-        if (!delivered) {
-            throw Exception("Not delivered → retry")
-        }
+
     }
 }

@@ -66,21 +66,54 @@ AND fromIdentity != :me
 """)
     suspend fun markChatRead(me: String, peer: String)
 
-    @Query("""
-SELECT * FROM chats 
-WHERE status='PENDING' OR status='FAILED'
-""")
+    @Query("""SELECT * FROM chats WHERE status='PENDING' OR status='FAILED' ORDER BY timestamp ASC""")
     suspend fun getPendingMessages(): List<ChatEntity>
-    @Query("UPDATE chats SET status='SENT' WHERE messageId=:messageId")
+    @Query("""
+UPDATE chats
+SET status='SENT'
+WHERE messageId=:messageId
+AND status IN ('PENDING','FAILED')
+""")
     suspend fun markMessageSent(messageId: String)
 
-    @Query("UPDATE chats SET status='DELIVERED' WHERE messageId=:messageId")
-    suspend fun markMessageDelivered(messageId: String)
 
-    @Query("UPDATE chats SET status='DELIVERED' WHERE messageId=:messageId")
+
+    @Query("""
+SELECT *
+FROM chats
+WHERE status='DELIVERED'
+AND deliveredSynced=0
+""")
+    suspend fun getUnsyncedDelivered(): List<ChatEntity>
+
+    @Query("""
+UPDATE chats
+SET deliveredSynced=1
+WHERE messageId=:messageId
+""")
+    suspend fun markDeliveredSynced(messageId:String)
+    @Query("""
+UPDATE chats
+SET status='DELIVERED'
+WHERE messageId=:messageId
+AND status='SENT'
+""")
     suspend fun markDelivered(messageId:String)
 
-    @Query("UPDATE chats SET status='READ' WHERE messageId=:messageId")
+
+    @Query("""
+UPDATE chats
+SET deliveredSynced=0
+WHERE messageId=:messageId
+""")
+    suspend fun markDeliveredUnsynced(messageId:String)
+
+    @Query("""
+UPDATE chats
+SET status='READ'
+WHERE messageId=:messageId
+AND status!='READ'
+""")
     suspend fun markRead(messageId:String)
 
     @Query("SELECT * FROM chats WHERE messageId = :id LIMIT 1")
@@ -94,6 +127,47 @@ WHERE status='PENDING' OR status='FAILED'
     @Query("UPDATE chats SET readSynced = 1 WHERE messageId = :messageId")
     suspend fun markReadSynced(messageId: String)
 
-    @Query("SELECT * FROM chats WHERE isRead = 1 AND readSynced = 0")
-    suspend fun getUnsyncedReads(): List<ChatEntity>
+    @Query("""
+UPDATE chats
+SET readSynced=0
+WHERE messageId=:messageId
+""")
+    suspend fun markReadUnsynced(messageId:String)
+
+    @Query("""
+SELECT *
+FROM chats
+WHERE isRead = 1
+AND readSynced = 0
+AND fromIdentity != :me
+""")
+    suspend fun getUnsyncedReads(me: String): List<ChatEntity>
+
+
+
+    @Query("""
+UPDATE chats
+SET status=:status
+WHERE messageId=:messageId
+AND (
+    (status='PENDING' AND :status IN ('SENT','DELIVERED','READ'))
+ OR (status='SENT' AND :status IN ('DELIVERED','READ'))
+ OR (status='DELIVERED' AND :status='READ')
+)
+""")
+    suspend fun advanceStatus(
+        messageId:String,
+        status:String
+    )
+
+
+    @Query("""
+SELECT status
+FROM chats
+WHERE messageId=:messageId
+LIMIT 1
+""")
+    suspend fun getStatus(messageId:String): String?
+
+
 }
