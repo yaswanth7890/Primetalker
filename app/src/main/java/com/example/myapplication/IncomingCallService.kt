@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -33,7 +34,10 @@ class IncomingCallService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
 
-
+        Log.e(
+            "CALL_TRACE",
+            "STEP-9 IncomingCallService Started"
+        )
 
         val caller = intent?.getStringExtra("from") ?: "Unknown"
         val isVideo = intent?.getBooleanExtra("kind", false) ?: false
@@ -84,8 +88,23 @@ class IncomingCallService : Service() {
                 !CallStateManager.isCallEnded) {
 
                 android.util.Log.e("CALL_TIMEOUT", "❌ Missed call → auto ending")
+                val callerNumber = CallStateManager.caller ?: "Unknown"
 
+                val callerName =
+                    PhoneUtils.getDisplayName(
+                        this,
+                        callerNumber
+                    )
+
+                val isVideo =
+                    CallStateManager.isVideoCall
                 CallStateManager.endCall(this)
+
+                MissedCallManager.onMissedCall(
+                    context = this,
+                    callerNumber = callerNumber,
+                    isVideo = isVideo
+                )
                 notifyBackendEndCallSafely()
                 val i = Intent("ACTION_FORCE_END_CALL").apply {
                     putExtra("reason", "timeout")

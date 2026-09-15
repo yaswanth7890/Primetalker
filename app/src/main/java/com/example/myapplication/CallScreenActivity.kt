@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.View
+import android.widget.LinearLayout
 
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -65,6 +66,7 @@ class CallScreenActivity : AppCompatActivity() {
     private lateinit var btnMute: ImageButton
     private lateinit var btnSpeaker: ImageButton
     private lateinit var btnUpgradeToVideo: ImageButton
+    private lateinit var controlLayout: LinearLayout
     private lateinit var remoteContainer: FrameLayout
     private lateinit var localContainer: FrameLayout
 
@@ -303,6 +305,7 @@ class CallScreenActivity : AppCompatActivity() {
 
 
         bindViews()
+        updateCallControls()
         restoreCaptions()
 
 // 🔥 Restore timer from service if call already running
@@ -339,7 +342,11 @@ class CallScreenActivity : AppCompatActivity() {
                 formattedNumber
             }
         mode = CallMode.valueOf(intent.getStringExtra("call_mode") ?: CallMode.PSTN_AUDIO.name)
-
+        updateCallControls()
+        if (mode == CallMode.APP_VIDEO) {
+            toggleCaptions.visibility = View.GONE
+            recyclerCaptions.visibility = View.GONE
+        }
         if (intent?.action == "ACTION_ACCEPT_FROM_NOTIFICATION") {
 
             if (mode == CallMode.PSTN_AUDIO) {
@@ -385,15 +392,20 @@ class CallScreenActivity : AppCompatActivity() {
 
             Log.d("CALL_FIX", "🔴 USER PRESSED END")
             releaseAudioResources()
-            // 🔥 1. Kill video immediately
             finishCallGracefully()
-
-            // 🔥 2. Notify system
             CallStateManager.endCall(this)
-
-            // 🔥 3. Notify backend
             notifyBackendEndCallSafely()
 
+        }
+
+        btnSpeaker.setOnClickListener { toggleSpeaker() }
+        btnMute.setOnClickListener { toggleMute() }
+
+        if (mode == CallMode.APP_VIDEO) {
+            btnUpgradeToVideo.visibility = View.VISIBLE
+            btnUpgradeToVideo.setOnClickListener { toggleVideo() }
+        } else {
+            btnUpgradeToVideo.visibility = View.GONE
         }
 
         btnSpeaker.setOnClickListener { toggleSpeaker() }
@@ -548,7 +560,7 @@ class CallScreenActivity : AppCompatActivity() {
         btnUpgradeToVideo = findViewById(R.id.btnUpgradeToVideo)
         remoteContainer = findViewById(R.id.remoteVideoContainer)
         localContainer = findViewById(R.id.localVideoContainer)
-
+        controlLayout = findViewById(R.id.controlLayout)
         recyclerCaptions = findViewById(R.id.recyclerCaptions)
         captionAdapter = LiveCaptionAdapter(captionList)
         recyclerCaptions.layoutManager = LinearLayoutManager(this).apply {
@@ -567,7 +579,9 @@ class CallScreenActivity : AppCompatActivity() {
 
 
         toggleCaptions = findViewById(R.id.toggleCaptions)
-
+        captionsEnabled = false
+        toggleCaptions.isChecked = false
+        recyclerCaptions.visibility = View.GONE
         toggleCaptions.setOnCheckedChangeListener { _, isChecked ->
             captionsEnabled = isChecked
 
@@ -602,6 +616,7 @@ class CallScreenActivity : AppCompatActivity() {
             return
         }
         showVideo(false)
+        btnUpgradeToVideo.visibility = View.GONE
         txtCallTimer.text = "Ringing…"
         Handler(Looper.getMainLooper()).postDelayed({
 
@@ -700,6 +715,7 @@ class CallScreenActivity : AppCompatActivity() {
             return
         }
         if (!checkPermissions()) return
+        btnUpgradeToVideo.visibility = View.VISIBLE
         val token = intent.getStringExtra("access_token")
         val roomName = intent.getStringExtra("room_name")
         if (token.isNullOrEmpty() || roomName.isNullOrEmpty()) {
@@ -1051,6 +1067,43 @@ class CallScreenActivity : AppCompatActivity() {
         localContainer.visibility = if (show) View.VISIBLE else View.GONE
         remoteContainer.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) remoteVideoView.visibility = View.GONE
+    }
+
+    private fun updateCallControls() {
+
+        if (mode == CallMode.PSTN_AUDIO) {
+
+            // VOICE CALL
+            // Hide video button
+            btnUpgradeToVideo.visibility = View.GONE
+
+            // Three buttons should occupy the entire width
+            controlLayout.weightSum = 3f
+
+            (btnEndCall.layoutParams as LinearLayout.LayoutParams).weight = 1f
+            (btnMute.layoutParams as LinearLayout.LayoutParams).weight = 1f
+            (btnSpeaker.layoutParams as LinearLayout.LayoutParams).weight = 1f
+
+        } else {
+
+            // VIDEO CALL
+            // Show video button
+            btnUpgradeToVideo.visibility = View.VISIBLE
+
+            // Four buttons should occupy the entire width
+            controlLayout.weightSum = 4f
+
+            (btnEndCall.layoutParams as LinearLayout.LayoutParams).weight = 1f
+            (btnMute.layoutParams as LinearLayout.LayoutParams).weight = 1f
+            (btnSpeaker.layoutParams as LinearLayout.LayoutParams).weight = 1f
+            (btnUpgradeToVideo.layoutParams as LinearLayout.LayoutParams).weight = 1f
+        }
+
+        btnEndCall.requestLayout()
+        btnMute.requestLayout()
+        btnSpeaker.requestLayout()
+        btnUpgradeToVideo.requestLayout()
+        controlLayout.requestLayout()
     }
 
     private fun setAudioMode(inCall: Boolean) {

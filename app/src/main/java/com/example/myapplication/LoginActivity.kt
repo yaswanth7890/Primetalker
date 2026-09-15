@@ -32,6 +32,7 @@ import com.google.android.material.button.MaterialButton
 import android.view.inputmethod.InputMethodManager
 import android.text.Editable
 import android.text.TextWatcher
+import androidx.appcompat.app.AlertDialog
 
 
 class LoginActivity : AppCompatActivity() {
@@ -52,8 +53,8 @@ class LoginActivity : AppCompatActivity() {
     private var countDownTimer: CountDownTimer? = null
     private val timerDuration: Long = 30_000 // 30 sec
 
-    private val BASE_URL ="https://nodical-earlie-unyieldingly.ngrok-free.dev"
-   // private val BASE_URL = "https://primtalker-fqc4cfeffmh0hne6.canadacentral-01.azurewebsites.net" // ✅ Update here when deployed
+    // private val BASE_URL ="https://nodical-earlie-unyieldingly.ngrok-free.dev"
+    private val BASE_URL = "https://primtalker-fqc4cfeffmh0hne6.canadacentral-01.azurewebsites.net" // ✅ Update here when deployed
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -285,21 +286,53 @@ class LoginActivity : AppCompatActivity() {
     private fun sendRealOTP(phone: String) {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                postJson("$BASE_URL/auth/request-otp", JSONObject().apply { put("phone", phone) })
+                postJson("$BASE_URL/auth/request-otp", JSONObject().apply {
+                    put("phone", phone)
+                    put("device_id", generateDeviceId())
+                })
             }
-            if(result.ok){
+            if (result.ok) {
 
-                toast(result.message ?: "OTP Sent")
-                showOtpInputs()
+                val existingOtherDevice =
+                    result.existing_other_device ?: false
 
-                startTimer()
-                btnSendOTP.text = "Send OTP"
-                btnSendOTP.isEnabled = true
+                if (existingOtherDevice) {
 
-                btnResendOTP.isEnabled = true
+                    AlertDialog.Builder(this@LoginActivity)
+                        .setTitle("Account already logged in")
+                        .setMessage(
+                            "This account is currently logged in on another device.\n\n" +
+                                    "Do you want to log out that device and continue here?"
+                        )
+                        .setNegativeButton("Cancel") { _, _ ->
 
-                btnResendOTP.text = "Resend OTP"
+                            btnSendOTP.text = "Send OTP"
+                            btnSendOTP.isEnabled = true
+                        }
+                        .setPositiveButton("Continue") { _, _ ->
 
+                            sendOTPAfterConfirmation(phone)
+                        }
+                        .setOnCancelListener {
+
+                            btnSendOTP.text = "Send OTP"
+                            btnSendOTP.isEnabled = true
+                        }
+                        .show()
+
+                } else {
+
+                    toast(result.message ?: "OTP Sent")
+                    showOtpInputs()
+
+                    startTimer()
+
+                    btnSendOTP.text = "Send OTP"
+                    btnSendOTP.isEnabled = true
+
+                    btnResendOTP.isEnabled = true
+                    btnResendOTP.text = "Resend OTP"
+                }
             }
             else {
 
@@ -355,6 +388,67 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
+    private fun sendOTPAfterConfirmation(phone: String) {
+
+        lifecycleScope.launch {
+
+            btnSendOTP.isEnabled = false
+            btnSendOTP.text = "Sending..."
+
+            val result = withContext(Dispatchers.IO) {
+
+                postJson(
+                    "$BASE_URL/auth/request-otp",
+                    JSONObject().apply {
+                        put("phone", phone)
+                        put("device_id", generateDeviceId())
+                        put("confirmed_existing_device", true)
+                    }
+                )
+            }
+
+            if (result.ok) {
+
+                toast(result.message ?: "OTP Sent")
+
+                showOtpInputs()
+
+                startTimer()
+
+                btnSendOTP.text = "Send OTP"
+                btnSendOTP.isEnabled = true
+
+                btnResendOTP.isEnabled = true
+                btnResendOTP.text = "Resend OTP"
+
+            } else {
+
+                btnSendOTP.text = "Send OTP"
+                btnSendOTP.isEnabled = true
+
+                val rawError = result.error ?: ""
+
+                val message = when {
+
+                    rawError.contains("Unable to resolve host", true) ->
+                        "No internet connection."
+
+                    rawError.contains("timeout", true) ->
+                        "The server is taking too long to respond."
+
+                    rawError.contains("429") ->
+                        "Too many OTP requests. Please wait before trying again."
+
+                    else ->
+                        "Unable to send OTP. Please try again."
+                }
+
+                toast(message)
+            }
+        }
+    }
+
+
     // ================== ✅ OTP Verification ==================
     private fun verifyRealOTP(phone: String, code: String) {
         val deviceId = generateDeviceId()
@@ -378,8 +472,19 @@ class LoginActivity : AppCompatActivity() {
                 if (result.ok) {
                     val prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
 
-                    // 🧹 1️⃣ Clear everything from any previous login (stale identity)
+                    // Preserve this device's permanent ID.
+                    // It must survive logout/login and app restarts.
+                    val savedDeviceId = prefs.getString("device_id", null)
+
+                    // Clear stale login/account data only.
                     prefs.edit().clear().apply()
+
+                    // Restore the same physical-device ID.
+                    if (!savedDeviceId.isNullOrBlank()) {
+                        prefs.edit()
+                            .putString("device_id", savedDeviceId)
+                            .apply()
+                    }
 
                     // 🧩 2️⃣ Re-save the fresh, correct identity and tokens
                     val access = result.access_token ?: result.token
@@ -457,53 +562,84 @@ class LoginActivity : AppCompatActivity() {
     private fun tryAutoLogin(): Boolean {
         val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
 
-        val access = prefs.getString("access_token", null)
         val refresh = prefs.getString("refresh_token", null)
-        val exp = prefs.getLong("access_expiry_epoch", 0L)
-        val identity = prefs.getString("identity", null)
 
-        // ✅ Case 1: Valid token
-        if (!access.isNullOrEmpty() && System.currentTimeMillis() < exp) {
-            openMainActivity()
-            return true
+        // No refresh token = user must login again.
+        if (refresh.isNullOrBlank()) {
+            return false
         }
 
-        // ✅ Case 2: OFFLINE / backend down → allow entry if user already logged once
-        if (!identity.isNullOrEmpty()) {
-            Log.w("Login", "⚠️ Offline login allowed")
-            openMainActivity()
-            return true
-        }
+        // IMPORTANT:
+        // Never trust only the locally stored access-token expiry.
+        // The server decides whether this device's session is still active.
+        val deviceId = generateDeviceId()
 
-        // ✅ Case 3: Try refresh (only if possible)
-        if (!refresh.isNullOrEmpty()) {
-            val deviceId = generateDeviceId()
-            lifecycleScope.launch {
-                val r = withContext(Dispatchers.IO) {
-                    postJson("$BASE_URL/auth/refresh", JSONObject().apply {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                postJson(
+                    "$BASE_URL/auth/refresh",
+                    JSONObject().apply {
                         put("device_id", deviceId)
                         put("refresh_token", refresh)
-                    })
+                    }
+                )
+            }
+
+            if (result.ok) {
+                val newAccess = result.access_token ?: result.token
+
+                if (newAccess.isNullOrBlank()) {
+                    Log.e("Login", "Refresh succeeded but access token missing")
+                    return@launch
                 }
-                if (r.ok) {
-                    val newAccess = r.access_token ?: r.token
-                    val mins = r.access_expires_in_minutes ?: 60
 
+                val mins = result.access_expires_in_minutes ?: 60
+
+                prefs.edit()
+                    .putString("access_token", newAccess)
+                    .putString(
+                        "refresh_token",
+                        result.refresh_token ?: refresh
+                    )
+                    .putLong(
+                        "access_expiry_epoch",
+                        System.currentTimeMillis() + mins * 60_000L
+                    )
+                    .apply()
+
+                Log.d("Login", "✅ Server session still active")
+
+                openMainActivity()
+
+            } else {
+                // VERY IMPORTANT:
+                // This includes "Session revoked".
+                Log.w(
+                    "Login",
+                    "❌ Server rejected session: ${result.error}"
+                )
+
+                // Clear login/session data.
+                // Preserve device_id.
+                val savedDeviceId =
+                    prefs.getString("device_id", null)
+
+                prefs.edit().clear().apply()
+
+                if (!savedDeviceId.isNullOrBlank()) {
                     prefs.edit()
-                        .putString("access_token", newAccess)
-                        .putString("refresh_token", r.refresh_token ?: refresh)
-                        .putLong(
-                            "access_expiry_epoch",
-                            System.currentTimeMillis() + mins * 60_000L
-                        )
+                        .putString("device_id", savedDeviceId)
                         .apply()
+                }
 
-                    openMainActivity()
+                runOnUiThread {
+                    toast("Your account was signed in on another device.")
                 }
             }
         }
 
-        return false
+        // We are waiting for the server.
+        return true
     }
 
 
@@ -516,7 +652,8 @@ class LoginActivity : AppCompatActivity() {
         val token: String? = null,
         val access_token: String? = null,
         val access_expires_in_minutes: Int? = null,
-        val refresh_token: String? = null
+        val refresh_token: String? = null,
+        val existing_other_device: Boolean? = null
     )
 
     private fun postJson(urlStr: String, body: JSONObject): ApiResult {
@@ -551,7 +688,14 @@ class LoginActivity : AppCompatActivity() {
                 access_token = json.optString("access_token", null),
                 access_expires_in_minutes = json.optInt("access_expires_in_minutes", 0)
                     .let { if (it == 0) null else it },
-                refresh_token = json.optString("refresh_token", null)
+                refresh_token = json.optString("refresh_token", null),
+
+                // ADD THIS
+                existing_other_device =
+                    if (json.has("existing_other_device"))
+                        json.optBoolean("existing_other_device")
+                    else
+                        null
             )
         } catch (e: Exception) {
             ApiResult(false, error = e.message ?: "Network error")

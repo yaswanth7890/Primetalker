@@ -58,7 +58,10 @@ class IncomingCallActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
+        Log.e(
+            "CALL_TRACE",
+            "STEP-8 IncomingCallActivity Opened"
+        )
         WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_incoming_call)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -135,11 +138,22 @@ class IncomingCallActivity : AppCompatActivity() {
 
         // ---------------- Reject Call ----------------
         btnRejectCall.setOnClickListener {
+            Log.e("MISSED_TEST", "Reject button clicked")
             stopService(Intent(this, IncomingCallService::class.java))
-            // 🔥 END CALL EVERYWHERE
+
+            val number =
+                CallStateManager.caller ?: ""
+
+            MissedCallManager.onMissedCall(
+                context = this,
+                callerNumber = number,
+                isVideo = CallStateManager.isVideoCall
+            )
+
             CallStateManager.endCall(this)
 
             finish()
+
         }
 
         // ---------------- Accept Call ----------------

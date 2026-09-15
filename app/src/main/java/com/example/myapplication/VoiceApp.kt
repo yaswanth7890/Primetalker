@@ -20,10 +20,6 @@ import androidx.work.*
 import com.google.firebase.messaging.BuildConfig
 import java.util.concurrent.TimeUnit
 class VoiceApp : Application() {
-
-
-
-
     private val registering = AtomicBoolean(false)
     private var lastIdentity: String = ""
     private var lastFCM: String = ""
@@ -49,12 +45,24 @@ class VoiceApp : Application() {
 
         DbProvider.init(this)
         startPendingWorker()
+        startTwilioRegistrationWorker()
 
-        val prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-        var identity = prefs.getString("identity", null)
+        val prefs =
+            getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
 
-        if (identity.isNullOrBlank()) {
-            Log.w("VoiceApp", "⚠️ No saved identity. Skipping Twilio auto-register")
+        var identity =
+            prefs.getString("identity", null)
+
+        val refreshToken =
+            prefs.getString("refresh_token", null)
+
+        if (identity.isNullOrBlank() ||
+            refreshToken.isNullOrBlank()
+        ) {
+            Log.w(
+                "VoiceApp",
+                "⚠️ No active login credentials. Skipping Twilio auto-register"
+            )
             return
         }
 
@@ -64,7 +72,10 @@ class VoiceApp : Application() {
         Log.d("VoiceApp", "📱 Auto-registering Twilio Voice for identity=$identity")
 
         Handler(Looper.getMainLooper()).postDelayed({
-            registerTwilioVoice(identity!!)
+            registerTwilioVoice(
+                identity!!,
+                force = true
+            )
         }, 1500)
     }
 
@@ -90,10 +101,73 @@ class VoiceApp : Application() {
                 request
             )
     }
+
+
+    private fun startTwilioRegistrationWorker() {
+
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request =
+            PeriodicWorkRequestBuilder<TwilioRegistrationWorker>(
+                30,
+                TimeUnit.MINUTES
+            )
+                .setConstraints(constraints)
+                .build()
+
+        WorkManager.getInstance(this)
+            .enqueueUniquePeriodicWork(
+                TWILIO_REFRESH_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+    }
+
+
+    class TwilioRegistrationWorker(
+        context: Context,
+        params: WorkerParameters
+    ) : Worker(context, params) {
+
+        override fun doWork(): Result {
+
+            val prefs =
+                applicationContext.getSharedPreferences(
+                    "app_prefs",
+                    Context.MODE_PRIVATE
+                )
+
+            val identity =
+                prefs.getString("identity", null)
+                    ?.replace("\\D".toRegex(), "")
+
+            val refreshToken =
+                prefs.getString("refresh_token", null)
+
+            if (identity.isNullOrBlank() || refreshToken.isNullOrBlank()) {
+                return Result.success()
+            }
+
+            val app = applicationContext as VoiceApp
+
+            app.registerTwilioVoice(
+                rawIdentity = identity,
+                force = true
+            )
+
+            return Result.success()
+        }
+    }
+
+
     companion object {
         private var currentToken: String? = null
+        private const val TWILIO_REFRESH_WORK = "twilio_voice_registration_refresh"
         fun setCurrentToken(token: String) { currentToken = token }
         fun getCurrentToken(): String = currentToken ?: ""
+
 
     }
 
@@ -104,7 +178,10 @@ class VoiceApp : Application() {
         return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    fun registerTwilioVoice(rawIdentity: String, onDone: ((Boolean) -> Unit)? = null) {
+    fun registerTwilioVoice(
+        rawIdentity: String,
+        force: Boolean = false,
+        onDone: ((Boolean) -> Unit)? = null) {
         if (!isInternetAvailable()) {
             Log.w("VoiceApp", "⚠️ No internet, skipping Twilio registration")
             onDone?.invoke(false)
@@ -113,7 +190,10 @@ class VoiceApp : Application() {
         val identity = rawIdentity.replace("\\D".toRegex(), "")
 
         // BLOCK duplicate attempts
-        if (!lastIdentity.isNullOrEmpty() && lastIdentity == identity) {
+        if (!force &&
+            lastIdentity.isNotEmpty() &&
+            lastIdentity == identity
+        ) {
             Log.w("VoiceApp", "⏳ Already registered for $identity – ignoring")
             onDone?.invoke(true)
             return
@@ -195,7 +275,10 @@ class VoiceApp : Application() {
 
                         FirebaseMessaging.getInstance().token.addOnSuccessListener { fcm ->
 
-                            if (lastIdentity == identity && lastFCM == fcm) {
+                            if (!force &&
+                                lastIdentity == identity &&
+                                lastFCM == fcm
+                            ) {
                                 Log.d("VoiceApp", "🔁 Already registered")
                                 registering.set(false)
                                 onDone?.invoke(true)

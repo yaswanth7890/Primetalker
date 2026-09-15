@@ -13,3 +13,21 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Android/Kotlin generated files
+.kotlin/
+app/release/*.apk
+app/release/*.aab
+app/release/output-metadata.json
+app/release/baselineProfiles/
+
+# Android Studio generated files
+.idea/deploymentTargetSelector.xml
+.idea/gradle.xml
+.idea/misc.xml
+
+# IDE files
+.idea/
+
+# Xcode user-specific files
+**/xcuserdata/

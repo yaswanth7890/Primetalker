@@ -31,7 +31,9 @@ import com.example.myapplication.db.DbProvider
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import android.media.MediaPlayer
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -42,11 +44,24 @@ import androidx.work.*
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlin.coroutines.resume
+import androidx.activity.OnBackPressedCallback
 
 
 class ChatActivity : AppCompatActivity() {
     private val client = OkHttpClient()
     private var suppressAutoScroll = false
+
+    private var isChatAtBottom = true
+    private var isInitialChatLoad = true
+    private var initialChatPositioned = false
+
     companion object {
         const val ACTION_CHAT_MESSAGE = "ACTION_CHAT_MESSAGE"
     }
@@ -66,7 +81,7 @@ class ChatActivity : AppCompatActivity() {
 
 
     private var isTtsEnabled = true
-
+    private var chatNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var speechRecognizer: android.speech.SpeechRecognizer
     private lateinit var speechIntent: Intent
     private var isListening = false
@@ -92,6 +107,7 @@ class ChatActivity : AppCompatActivity() {
         val messageId: String,
         val from: String,
         val original: String,
+        val row: LinearLayout,
         val container: LinearLayout,
         val englishView: TextView,
         val targetView: TextView?,
@@ -100,7 +116,7 @@ class ChatActivity : AppCompatActivity() {
         var originalLang: String? = null,
         var dbId: Long? = null,
         var statusView: TextView? = null,
-        var currentStatus: String = "PENDING"
+        var currentStatus: String? = null
     )
 
 
@@ -114,7 +130,7 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var dockTranslate: LinearLayout
     private lateinit var dockCalls: LinearLayout
     private lateinit var dockSettings: LinearLayout
-
+    private lateinit var bottomDock: View
     data class LanguageConfig(
         val label: String,          // Spinner label
         val translateCode: String,  // ML Kit Translate code
@@ -158,7 +174,7 @@ class ChatActivity : AppCompatActivity() {
         return getSharedPreferences("app_prefs", MODE_PRIVATE)
             .getString(
                 langPrefKey(receiverIdentity!!),
-              "en"
+                "en"
             )!!
     }
 
@@ -248,10 +264,28 @@ class ChatActivity : AppCompatActivity() {
         dockTranslate = findViewById(R.id.dock_translate_layout)
         dockCalls = findViewById(R.id.dock_calls_layout)
         dockSettings = findViewById(R.id.dock_settings_layout)
-
+        bottomDock = findViewById(R.id.bottomDock)
         chatScroll = findViewById(R.id.chatScroll)
 
+        chatScroll.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (suppressAutoScroll) return@setOnScrollChangeListener
+            isChatAtBottom = isScrollAtBottom()
+        }
+        keepChatBottomAnchored()
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
 
+            val keyboardVisible =
+                insets.isVisible(WindowInsetsCompat.Type.ime())
+
+            bottomDock.visibility =
+                if (keyboardVisible) {
+                    View.GONE
+                } else {
+                    View.VISIBLE
+                }
+
+            insets
+        }
 
         setupDock()
         val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
@@ -278,6 +312,26 @@ class ChatActivity : AppCompatActivity() {
             exitSelectionMode()
 
         }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+
+            override fun handleOnBackPressed() {
+
+                if (btnCloseSelection.visibility == View.VISIBLE) {
+
+                    // Selection mode is active.
+                    // Run the same logic as pressing Cancel/Close.
+                    btnCloseSelection.performClick()
+
+                } else {
+
+                    // No messages are selected, so close the activity normally.
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+
 
         btnDeleteSelected.setOnClickListener {
 
@@ -310,7 +364,7 @@ class ChatActivity : AppCompatActivity() {
 
                             runOnUiThread {
 
-                                chatContainer.removeView(msg.container)
+                                chatContainer.removeView(msg.row)
 
                                 receivedMessages.remove(msg)
 
@@ -452,26 +506,48 @@ class ChatActivity : AppCompatActivity() {
                     }
                     val lang = languages[position].translateCode
                     saveSelectedLanguage(lang)
+                    tvMicLang.text = lang.uppercase()
 
                     val currentScroll = chatScroll.scrollY
-
                     suppressAutoScroll = true
 
-                    for (msg in receivedMessages) {
-                        translateMessageForDisplay(msg)
-                    }
+                    lifecycleScope.launch {
 
-                    applyReceiverVisibility()
+                        // Resolve every message's translation for the NEW
+                        // language in parallel, off the main thread, before
+                        // touching any view.
+                        val resolved = coroutineScope {
+                            receivedMessages.map { msg ->
+                                async(Dispatchers.IO) {
+                                    val isSender = msg.from == myIdentity
+                                    val originalLang = msg.originalLang
+                                        ?: identifyLanguageAwait(msg.original).also { msg.originalLang = it }
 
-                    chatScroll.postDelayed({
+                                    val english = msg.englishText
+                                        ?: if (originalLang != "en") translateAwait(msg.original, "en") else null
+
+                                    val target = msg.targetTranslations[lang]
+                                        ?: if (!isSender && lang != "en" && lang != originalLang) {
+                                            translateAwait(msg.original, lang)
+                                        } else null
+
+                                    Triple(msg, english, target)
+                                }
+                            }.awaitAll()
+                        }
+
+                        if (isFinishing || isDestroyed) return@launch
+
+                        resolved.forEach { (msg, english, target) ->
+                            english?.let { msg.englishText = it }
+                            target?.let { msg.targetTranslations[lang] = it }
+                        }
+
+                        applyReceiverVisibility()
 
                         chatScroll.scrollTo(0, currentScroll)
-
                         suppressAutoScroll = false
-
-                    },300)
-
-                    tvMicLang.text = languages[position].translateCode.uppercase()
+                    }
                 }
 
 
@@ -499,6 +575,9 @@ class ChatActivity : AppCompatActivity() {
                 updateMessageStatus(msg, "PENDING")
                 receivedMessages.add(msg)
                 detectOriginalLanguage(msg)
+                // Immediately show the newly sent message
+                isChatAtBottom = true
+                scrollToBottom(force = true)
 
 
                 translate(text, "en") { translated ->
@@ -551,6 +630,8 @@ class ChatActivity : AppCompatActivity() {
                     android.R.drawable.ic_lock_silent_mode
             )
         }
+
+        registerChatNetworkCallback()
 
 
     }
@@ -817,76 +898,67 @@ class ChatActivity : AppCompatActivity() {
         val me = myIdentity
         val peer = receiverIdentity ?: return
 
+        suppressAutoScroll = true
 
         lifecycleScope.launch {
-            val msgs = DbProvider.db.chatDao()
-                .getConversation(me, peer)
 
-            msgs.forEach { entity ->
+            val msgs = DbProvider.db.chatDao().getConversation(me, peer)
+            val targetLang = languages[spinnerTarget.selectedItemPosition].translateCode
 
-                val cleanText = try {
-
-                    val text = entity.originalText.trim()
-
+            val cleaned = msgs.map { entity ->
+                val text = entity.originalText.trim()
+                val clean = try {
                     if (looksEncrypted(text)) {
-                        try {
-                            CryptoUtils.decrypt(text)
-                        } catch (e: Exception) {
-                            "Unsupported message"
-                        }
-                    } else {
-                        text
-                    }
+                        try { CryptoUtils.decrypt(text) } catch (e: Exception) { "Unsupported message" }
+                    } else text
+                } catch (e: Exception) { "Unsupported message" }
+                entity to clean
+            }
 
-                } catch (e: Exception) {
-                    "Unsupported message"
-                }
+            // Resolve ALL messages' language + translations in parallel, off
+            // the main thread, BEFORE a single view is created. This is what
+            // removes the staggered bubble growth that caused the flicker.
+            val resolvedList = coroutineScope {
+                cleaned.map { (entity, clean) ->
+                    async(Dispatchers.IO) {
+                        val isSender = entity.fromIdentity == me
+                        Triple(entity, clean, resolveMessage(clean, isSender, targetLang))
+                    }
+                }.awaitAll()
+            }
+
+            if (isFinishing || isDestroyed) return@launch
+
+            resolvedList.forEach { (entity, clean, r) ->
                 val msg = if (entity.fromIdentity == me) {
-                    createSenderMessage(entity.messageId, cleanText)
+                    createSenderMessage(entity.messageId, clean)
                 } else {
-                    createReceiverMessage(entity.messageId, entity.fromIdentity, cleanText)
+                    createReceiverMessage(entity.messageId, entity.fromIdentity, clean)
                 }
 
                 msg.dbId = entity.id
+                msg.originalLang = r.originalLang
+                msg.englishText = r.englishText
+                r.targetText?.let { msg.targetTranslations[targetLang] = it }
+
                 receivedMessages.add(msg)
-                val safeStatus = when (entity.status) {
-                    "PENDING",
-                    "FAILED",
-                    "SENT",
-                    "DELIVERED",
-                    "READ" -> entity.status
-                    else -> "PENDING"
-                }
-
-                if (entity.fromIdentity == myIdentity) {
-
-                    updateMessageStatus(msg, entity.status)
-
-
-                } else {
-
-                    updateMessageStatus(msg, entity.status)
-                }
-
-
-                // Detect language
-                LanguageIdentification.getClient()
-                    .identifyLanguage(cleanText)
-                    .addOnSuccessListener { lang ->
-                        msg.originalLang =
-                            if (lang == "und" || lang.isBlank()) "en" else lang
-
-                        // After detecting language → translate
-                        translateMessageForDisplay(msg)
-                    }
+                updateMessageStatus(msg, entity.status)
             }
+
+            // Single visibility pass for the whole conversation — not one per message.
+            applyReceiverVisibility()
+
             chatScroll.post {
-                if (!suppressAutoScroll) {
-                    scrollToBottom()
-                }
+                isInitialChatLoad = true
+                isChatAtBottom = true
+                suppressAutoScroll = false
+                scrollToBottom(force = true)
+
+                chatScroll.postDelayed({
+                    isInitialChatLoad = false
+                }, 500)
             }
         }
-
     }
 
 
@@ -895,6 +967,70 @@ class ChatActivity : AppCompatActivity() {
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun registerChatNetworkCallback() {
+
+        val cm =
+            getSystemService(Context.CONNECTIVITY_SERVICE)
+                    as ConnectivityManager
+
+        if (chatNetworkCallback != null) return
+
+        chatNetworkCallback =
+            object : ConnectivityManager.NetworkCallback() {
+
+                override fun onAvailable(network: Network) {
+                    super.onAvailable(network)
+
+                    runOnUiThread {
+
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+
+                        Log.d(
+                            "CHAT_NETWORK",
+                            "Internet restored - retrying translations"
+                        )
+
+                        receivedMessages.forEach { msg ->
+                            translateMessageForDisplay(msg)
+                        }
+                    }
+                }
+            }
+
+        val request =
+            NetworkRequest.Builder()
+                .addCapability(
+                    NetworkCapabilities.NET_CAPABILITY_INTERNET
+                )
+                .build()
+
+        cm.registerNetworkCallback(
+            request,
+            chatNetworkCallback!!
+        )
+    }
+
+    private fun unregisterChatNetworkCallback() {
+
+        val cm =
+            getSystemService(Context.CONNECTIVITY_SERVICE)
+                    as ConnectivityManager
+
+        chatNetworkCallback?.let { callback ->
+
+            try {
+                cm.unregisterNetworkCallback(callback)
+            } catch (e: Exception) {
+                Log.w(
+                    "CHAT_NETWORK",
+                    "Network callback already unregistered"
+                )
+            }
+        }
+
+        chatNetworkCallback = null
     }
 
     private fun detectOriginalLanguage(msg: ChatMessage) {
@@ -922,6 +1058,14 @@ class ChatActivity : AppCompatActivity() {
         // --- ENGLISH CACHE ---
         if (originalLang != "en" && msg.englishText == null) {
             translate(msg.original, "en") { en ->
+
+                if (en == null) {
+                    msg.englishText = null
+                    msg.englishView.text = ""
+                    msg.englishView.visibility = View.GONE
+                    return@translate
+                }
+
                 msg.englishText = en
                 msg.englishView.text = en
                 applyReceiverVisibility()
@@ -933,6 +1077,14 @@ class ChatActivity : AppCompatActivity() {
             !msg.targetTranslations.containsKey(selectedLang)
         ) {
             translate(msg.original, selectedLang) { translated ->
+
+                if (translated == null) {
+                    msg.targetTranslations.remove(selectedLang)
+                    msg.targetView?.text = ""
+                    msg.targetView?.visibility = View.GONE
+                    return@translate
+                }
+
                 msg.targetTranslations[selectedLang] = translated
                 msg.targetView?.text = translated
                 applyReceiverVisibility()
@@ -1045,12 +1197,39 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun scrollToBottom() {
-        chatScroll.post {
-            if (!suppressAutoScroll) {
-                scrollToBottom()
+    private fun keepChatBottomAnchored() {
+
+        chatContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+
+            if (suppressAutoScroll) return@addOnLayoutChangeListener
+
+            if (isInitialChatLoad || isChatAtBottom) {
+                chatScroll.post {
+                    chatScroll.fullScroll(ScrollView.FOCUS_DOWN)
+                    isChatAtBottom = true
+                }
             }
         }
+    }
+
+    private fun scrollToBottom(force: Boolean = false) {
+        if (suppressAutoScroll) return
+
+        if (!force && !isChatAtBottom) return
+
+        chatScroll.post {
+            chatScroll.fullScroll(ScrollView.FOCUS_DOWN)
+            isChatAtBottom = true
+        }
+    }
+
+    private fun isScrollAtBottom(): Boolean {
+        val child = chatScroll.getChildAt(0) ?: return true
+
+        val viewportBottom =
+            chatScroll.scrollY + chatScroll.height
+
+        return viewportBottom >= child.height - 24
     }
 
 
@@ -1168,12 +1347,23 @@ class ChatActivity : AppCompatActivity() {
             receivedMessages.add(msg)
             detectOriginalLanguage(msg)
 
+// Only auto-scroll if the user was already at the bottom.
+            scrollToBottom()
 
 
 
 
             // English (store once)
             translate(cleanOriginal, "en") { translated ->
+
+                if (translated == null) {
+                    msg.englishText = null
+                    msg.englishView.text = ""
+                    msg.englishView.visibility = View.GONE
+                    applyReceiverVisibility()
+                    return@translate
+                }
+
                 msg.englishText = translated
                 msg.englishView.text = translated
                 applyReceiverVisibility()
@@ -1193,6 +1383,15 @@ class ChatActivity : AppCompatActivity() {
 
             if (selectedLang != "en") {
                 translate(cleanOriginal, selectedLang) { translated ->
+
+                    if (translated == null) {
+                        msg.targetTranslations.remove(selectedLang)
+                        msg.targetView?.text = ""
+                        msg.targetView?.visibility = View.GONE
+                        applyReceiverVisibility()
+                        return@translate
+                    }
+
                     msg.targetTranslations[selectedLang] = translated
                     msg.targetView?.text = translated
                     applyReceiverVisibility()
@@ -1234,21 +1433,21 @@ class ChatActivity : AppCompatActivity() {
     private val readReceiver = object : BroadcastReceiver() {
 
         override fun onReceive(context: Context?, intent: Intent?) {
-                val messageId = intent?.getStringExtra("messageId") ?: return
-                receivedMessages.forEach {
+            val messageId = intent?.getStringExtra("messageId") ?: return
+            receivedMessages.forEach {
 
-                    if (it.messageId == messageId && it.from == myIdentity) {
-                        Log.d("CHAT_STATUS", "$messageId -> READ")
-                        updateMessageStatus(it, "READ")
+                if (it.messageId == messageId && it.from == myIdentity) {
+                    Log.d("CHAT_STATUS", "$messageId -> READ")
+                    updateMessageStatus(it, "READ")
 
-                        lifecycleScope.launch {
-                            DbProvider.db.chatDao().advanceStatus(
-                                it.messageId,
-                                "READ"
-                            )
-                        }
+                    lifecycleScope.launch {
+                        DbProvider.db.chatDao().advanceStatus(
+                            it.messageId,
+                            "READ"
+                        )
                     }
                 }
+            }
 
         }
     }
@@ -1396,7 +1595,7 @@ class ChatActivity : AppCompatActivity() {
 
                 }
             }
-            })
+        })
     }
 
     private fun createSenderMessage(messageId: String, message: String): ChatMessage{
@@ -1438,10 +1637,11 @@ class ChatActivity : AppCompatActivity() {
         }
 
         val englishView = TextView(this).apply {
-            text = "Translating..."
+            text = ""
             setTextColor(Color.WHITE)
             setPadding(20, 10, 20, 10)
             background = getDrawable(R.drawable.bg_translated_sender)
+            visibility = View.GONE
         }
 
         container.addView(originalView)
@@ -1458,6 +1658,7 @@ class ChatActivity : AppCompatActivity() {
             messageId = messageId,
             from = myIdentity,
             original = message,
+            row = row,
             container = container,
             englishView = englishView,
             targetView = null
@@ -1484,7 +1685,7 @@ class ChatActivity : AppCompatActivity() {
 
                 selectedMessages.add(msg)
 
-               row.setBackgroundColor(0x2233B5E5)
+                row.setBackgroundColor(0x2233B5E5)
 
             }
 
@@ -1499,7 +1700,7 @@ class ChatActivity : AppCompatActivity() {
             true
         }
 
-       row.setOnClickListener {
+        row.setOnClickListener {
 
             if (!selectionMode) return@setOnClickListener
 
@@ -1513,7 +1714,7 @@ class ChatActivity : AppCompatActivity() {
 
                 selectedMessages.add(msg)
 
-              row.setBackgroundColor(0x2233B5E5)
+                row.setBackgroundColor(0x2233B5E5)
 
             }
 
@@ -1542,28 +1743,46 @@ class ChatActivity : AppCompatActivity() {
             "READ" to 3
         )
 
-        val current =
-            order[msg.currentStatus] ?: 0
+        val current = msg.currentStatus
 
-        val incoming =
-            order[newStatus] ?: 0
+        // First status ever applied to this ChatMessage instance.
+        // Always apply it directly — there is nothing to compare against yet.
+        if (current == null) {
+            msg.currentStatus = newStatus
+            renderStatusIcon(msg, newStatus)
+            android.util.Log.d("CHAT_STATUS", "${msg.messageId} UI -> $newStatus (first)")
+            return
+        }
 
-        // ❌ Ignore older updates
-        if (incoming < current) {
+        val currentRank = order[current] ?: 0
+        val incomingRank = order[newStatus] ?: 0
+
+        // ❌ Ignore strictly older updates
+        if (incomingRank < currentRank) {
             android.util.Log.d(
                 "CHAT_STATUS",
-                "Ignoring ${msg.currentStatus} -> $newStatus"
+                "Ignoring $current -> $newStatus"
             )
             return
         }
-        if (incoming == current) {
+        if (incomingRank == currentRank && current == newStatus) {
             return
         }
+
         msg.currentStatus = newStatus
+        renderStatusIcon(msg, newStatus)
+
+        android.util.Log.d(
+            "CHAT_STATUS",
+            "${msg.messageId} UI -> $newStatus"
+        )
+    }
+
+    private fun renderStatusIcon(msg: ChatMessage, status: String) {
 
         val view = msg.statusView ?: return
 
-        when (newStatus) {
+        when (status) {
 
             "PENDING" -> {
                 view.text = "⏳"
@@ -1591,11 +1810,6 @@ class ChatActivity : AppCompatActivity() {
                 view.setTextColor(Color.BLUE)
             }
         }
-
-        android.util.Log.d(
-            "CHAT_STATUS",
-            "${msg.messageId} UI -> $newStatus"
-        )
     }
 
     private fun createReceiverMessage(messageId: String, from: String, message: String): ChatMessage {
@@ -1630,15 +1844,17 @@ class ChatActivity : AppCompatActivity() {
         }
 
         val englishView = TextView(this).apply {
-            text = "Translating..."
+            text = ""
             setPadding(20, 10, 20, 10)
             background = getDrawable(R.drawable.bg_translated_receiver)
+            visibility = View.GONE
         }
 
         val targetView = TextView(this).apply {
-            text = "Translating..."
+            text = ""
             setPadding(20, 10, 20, 10)
             background = getDrawable(R.drawable.bg_translated_receiver)
+            visibility = View.GONE
         }
 
         container.addView(originalView)
@@ -1656,6 +1872,7 @@ class ChatActivity : AppCompatActivity() {
             from = from,
             original = message,
             container = container,
+            row = row,
             englishView = englishView,
             targetView = targetView
         )
@@ -1673,7 +1890,7 @@ class ChatActivity : AppCompatActivity() {
 
                 selectedMessages.remove(msg)
 
-              row.setBackgroundColor(Color.TRANSPARENT)
+                row.setBackgroundColor(Color.TRANSPARENT)
 
             } else {
 
@@ -1694,7 +1911,7 @@ class ChatActivity : AppCompatActivity() {
             true
         }
 
-       row.setOnClickListener {
+        row.setOnClickListener {
 
             if (!selectionMode) return@setOnClickListener
 
@@ -1702,7 +1919,7 @@ class ChatActivity : AppCompatActivity() {
 
                 selectedMessages.remove(msg)
 
-               row.setBackgroundColor(Color.TRANSPARENT)
+                row.setBackgroundColor(Color.TRANSPARENT)
 
             } else {
 
@@ -1726,7 +1943,7 @@ class ChatActivity : AppCompatActivity() {
     private fun translate(
         text: String,
         target: String,
-        onResult: (String) -> Unit
+        onResult: (String?) -> Unit
     ) {
 
         val json = JSONObject().apply {
@@ -1746,7 +1963,11 @@ class ChatActivity : AppCompatActivity() {
             override fun onFailure(call: Call, e: IOException) {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    onResult(text) }
+
+                    // Translation failed.
+                    // Do NOT use the original text as translated text.
+                    onResult(null)
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -1755,10 +1976,24 @@ class ChatActivity : AppCompatActivity() {
 
                     val result = it.body?.string()
 
+                    if (!it.isSuccessful) {
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            onResult(null)
+                        }
+                        return
+                    }
+
                     val translatedRaw =
                         JSONObject(result ?: "{}")
-                            .optString("translated", text)
-
+                            .optString("translated", "")
+                    if (translatedRaw.isBlank()) {
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            onResult(null)
+                        }
+                        return
+                    }
                     val translated = try {
 
                         if (looksEncrypted(translatedRaw)) {
@@ -1769,7 +2004,7 @@ class ChatActivity : AppCompatActivity() {
 
                     } catch (e: Exception) {
 
-                        "Translation unavailable"
+                        null
 
                     }
 
@@ -1785,6 +2020,80 @@ class ChatActivity : AppCompatActivity() {
         })
     }
 
+
+    private data class ResolvedMsg(
+        val originalLang: String,
+        val englishText: String?,
+        val targetText: String?
+    )
+
+    /** Coroutine wrapper around ML Kit language ID — lets us await it instead of using a callback. */
+    private suspend fun identifyLanguageAwait(text: String): String =
+        suspendCancellableCoroutine { cont ->
+            LanguageIdentification.getClient()
+                .identifyLanguage(text)
+                .addOnSuccessListener { lang ->
+                    if (cont.isActive) cont.resume(if (lang == "und" || lang.isBlank()) "en" else lang)
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) cont.resume("en")
+                }
+        }
+
+    /** Coroutine wrapper around your existing /chat/translate call. */
+    private suspend fun translateAwait(text: String, target: String): String? =
+        suspendCancellableCoroutine { cont ->
+            val json = JSONObject().apply {
+                put("text", text)
+                put("targetLang", target)
+            }
+            val body = json.toString().toRequestBody("application/json".toMediaType())
+            val req = Request.Builder()
+                .url("${NetworkConfig.BASE_URL}/chat/translate")
+                .post(body)
+                .build()
+
+            val call = client.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        val result = it.body?.string()
+                        val translatedRaw = JSONObject(result ?: "{}").optString("translated", " ")
+                        if (translatedRaw.isBlank()) {
+                            if (cont.isActive) {
+                                cont.resume(null)
+                            }
+                            return
+                        }
+                        val translated = try {
+                            if (looksEncrypted(translatedRaw)) CryptoUtils.decrypt(translatedRaw) else translatedRaw
+                        } catch (e: Exception) {
+                            null
+                        }
+                        if (cont.isActive) cont.resume(translated)
+                    }
+                }
+            })
+        }
+
+    /** Resolves language + English + target translation for ONE message, fully, before any view exists. */
+    private suspend fun resolveMessage(
+        text: String,
+        isSender: Boolean,
+        targetLang: String
+    ): ResolvedMsg {
+        val lang = identifyLanguageAwait(text)
+        val english = if (lang != "en") translateAwait(text, "en") else null
+        val needsTarget = !isSender && targetLang != "en" && targetLang != lang
+        val target = if (needsTarget) translateAwait(text, targetLang) else null
+        return ResolvedMsg(lang, english, target)
+    }
 
 
 
@@ -1839,11 +2148,11 @@ class ChatActivity : AppCompatActivity() {
     private fun exitSelectionMode() {
 
         selectionMode = false
+
         selectedMessages.forEach {
-
-            it.container.setBackgroundColor(Color.TRANSPARENT)
-
+            it.row.setBackgroundColor(Color.TRANSPARENT)
         }
+
         selectedMessages.clear()
 
         spinnerTarget.visibility = View.VISIBLE
@@ -1857,16 +2166,13 @@ class ChatActivity : AppCompatActivity() {
         receiverIdentity?.let {
 
             val name = PhoneUtils.getDisplayName(this, it)
-
             val number = PhoneUtils.formatInternational(it)
 
             if (name == number)
                 tvTitle.text = number
             else
                 tvTitle.text = "$name\n$number"
-
         }
-
     }
 
 
@@ -1917,6 +2223,7 @@ class ChatActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        unregisterChatNetworkCallback()
         super.onDestroy()
         speechRecognizer.destroy()
     }

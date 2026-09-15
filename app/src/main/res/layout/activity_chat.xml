@@ -84,7 +84,10 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:padding="12dp"
+        android:paddingStart="12dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="20dp"
         android:fillViewport="true"
         android:clipToPadding="false"
         android:overScrollMode="ifContentScrolls"
@@ -199,6 +202,7 @@
 
     <!-- Bottom Dock -->
     <include
+        android:id="@+id/bottomDock"
         layout="@layout/dock"
         android:layout_width="match_parent"
         android:layout_height="60dp"/>

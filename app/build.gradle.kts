@@ -12,16 +12,16 @@ plugins {
 
 android {
     namespace = "com.primetalker.app"
-    compileSdk = 35
+    compileSdk = 36
 
 
 
     defaultConfig {
         applicationId = "com.primetalker.app"
         minSdk = 24
-        targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        targetSdk = 36
+        versionCode = 6
+        versionName = "2.0"
         multiDexEnabled = true
     }
 
@@ -88,16 +88,17 @@ dependencies {
 
     // ---- Optional (only if you really use them) ----
      implementation("com.hbb20:ccp:2.5.0")
-    implementation("com.google.mlkit:translate:17.0.2")
-    implementation("com.google.mlkit:language-id:17.0.4")
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:language-id:17.0.6")
 
     // implementation("org.jitsi.react:jitsi-meet-sdk:8.1.2")
 
 
-    implementation ("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.1")
 
-    kapt("androidx.room:room-compiler:2.6.1")
-    implementation ("androidx.room:room-ktx:2.6.1")
+    kapt("androidx.room:room-compiler:2.8.1")
+
+    implementation("androidx.room:room-ktx:2.8.1")
 
 
 
@@ -107,6 +108,11 @@ dependencies {
 
     implementation("de.hdodenhof:circleimageview:3.1.0")
     implementation("com.github.yalantis:ucrop:2.2.10")
+
+
+
+    testImplementation("junit:junit:4.13.2")
+
 }
 
 tasks.matching {

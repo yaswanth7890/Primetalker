@@ -26,6 +26,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import java.io.IOException
+import android.os.Handler
+import android.os.Looper
 import java.util.*
 import android.util.Log
 import android.view.View
@@ -39,8 +41,10 @@ import com.primetalker.app.R
 import androidx.core.view.WindowCompat
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.os.Handler
-import android.os.Looper
+import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.graphics.drawable.Drawable
 
 
 class MainActivity : AppCompatActivity() {
@@ -57,6 +61,14 @@ class MainActivity : AppCompatActivity() {
     private var translator: Translator? = null
     private var currentTTSLocale: Locale? = null
     private var exitingApp = false
+
+
+    private var isSpeaking = false
+    private var ttsChunks: List<String> = emptyList()
+    private var currentTtsChunkIndex = 0
+
+    private var btnSpeakOut: ImageButton? = null
+    private var originalSpeakDrawable: Drawable? = null
 
     // Dock icons
     private lateinit var dockChats: LinearLayout
@@ -169,6 +181,34 @@ class MainActivity : AppCompatActivity() {
         return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    private fun updateSpeakButton() {
+
+        if (isSpeaking) {
+
+            btnSpeakOut?.setImageResource(
+                android.R.drawable.ic_media_pause
+            )
+
+        } else {
+
+            // Restore the exact original Speak icon from XML
+            btnSpeakOut?.setImageDrawable(
+                originalSpeakDrawable
+            )
+        }
+    }
+
+    private fun setTranslateButtonEnabled(enabled: Boolean) {
+
+        btnTranslate.isEnabled = enabled
+
+        btnTranslate.alpha =
+            if (enabled) 1f else 0.5f
+
+        btnTranslate.contentDescription =
+            if (enabled) "Translate" else "Translating"
+    }
+
     private suspend fun isServerAlive(): Boolean {
 
         return try {
@@ -231,22 +271,31 @@ class MainActivity : AppCompatActivity() {
             .setDuration(400)
             .start()
 
-// 🔥 IMPORTANT: Allow offline usage if already logged in
-        if (identity == null) {
-            // 🔴 User not logged in → require internet ONLY for login
-            if (!isInternetAvailable()) {
-                Toast.makeText(this, "No internet. Please connect once to login.", Toast.LENGTH_LONG).show()
-                finish()
-                return
-            }
 
-            // 👉 OPEN LOGIN ACTIVITY (if you have one)
-            startActivity(Intent(this, LoginActivity::class.java))
+        val refreshToken =
+            prefs.getString("refresh_token", null)
+
+        if (identity.isNullOrBlank() ||
+            refreshToken.isNullOrBlank()
+        ) {
+
+            Log.w(
+                "MainActivity",
+                "❌ No active login credentials → opening LoginActivity"
+            )
+
+            startActivity(
+                Intent(this, LoginActivity::class.java)
+            )
+
             finish()
             return
         }
-// ✅ User already logged in → ALWAYS allow app open
-        Log.d("MainActivity", "✅ App opened (offline-safe)")
+
+        Log.d(
+            "MainActivity",
+            "✅ Active login credentials found"
+        )
         try {
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
 
@@ -325,7 +374,8 @@ class MainActivity : AppCompatActivity() {
         txtCharCount = findViewById(R.id.txtCharCount)
         val btnVoice = findViewById<ImageButton>(R.id.btnVoice)
         btnTranslate = findViewById(R.id.btnTranslate)
-        val btnSpeakOut = findViewById<ImageButton>(R.id.btnSpeakOut)
+        btnSpeakOut = findViewById(R.id.btnSpeakOut)
+        originalSpeakDrawable = btnSpeakOut?.drawable
         val btnCopy = findViewById<ImageButton>(R.id.btnCopy)
         btnSwap = findViewById(R.id.btnSwap)
 
@@ -338,7 +388,7 @@ class MainActivity : AppCompatActivity() {
         dockSettings = findViewById(R.id.dock_settings_layout)
 
         setupDock()
-
+        setupKeyboardDockHandling()
         val names = languageItems.map { it.first }
 
         val adapter = ArrayAdapter(
@@ -398,6 +448,28 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
+// Update character count after restoring the saved text
+        val restoredTextLength = inputEditText.text.length
+
+        txtCharCount.text = "$restoredTextLength / 5000"
+
+        when {
+            restoredTextLength >= 5000 ->
+                txtCharCount.setTextColor(
+                    getColor(android.R.color.holo_red_dark)
+                )
+
+            restoredTextLength >= 4500 ->
+                txtCharCount.setTextColor(
+                    getColor(android.R.color.holo_orange_dark)
+                )
+
+            else ->
+                txtCharCount.setTextColor(
+                    getColor(R.color.text_secondary)
+                )
+        }
+
         outputTextView.text =
             statePrefs.getString(
                 "output_text",
@@ -405,11 +477,48 @@ class MainActivity : AppCompatActivity() {
             )
 
         tts = TextToSpeech(this) { status ->
+
             if (status == TextToSpeech.SUCCESS) {
+
                 tts?.language = Locale.ENGLISH
                 currentTTSLocale = Locale.ENGLISH
+
+                tts?.setOnUtteranceProgressListener(
+                    object : android.speech.tts.UtteranceProgressListener() {
+
+                        override fun onStart(
+                            utteranceId: String?
+                        ) {
+                            // Speech started
+                        }
+
+                        override fun onDone(
+                            utteranceId: String?
+                        ) {
+
+                            runOnUiThread {
+
+                                if (isSpeaking) {
+                                    speakNextChunk()
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(
+                            utteranceId: String?
+                        ) {
+
+                            runOnUiThread {
+                                stopSpeaking()
+                            }
+                        }
+                    }
+                )
             }
         }
+
+
 
 
 
@@ -437,8 +546,28 @@ class MainActivity : AppCompatActivity() {
 
             startVoiceInput()
         }
-        btnTranslate.setOnClickListener { doTranslate() }
-        btnSpeakOut.setOnClickListener { speakOut() }
+        btnTranslate.setOnClickListener {
+
+            val imm =
+                getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+
+            imm.hideSoftInputFromWindow(
+                inputEditText.windowToken,
+                0
+            )
+
+            inputEditText.clearFocus()
+
+            doTranslate()
+        }
+        btnSpeakOut?.setOnClickListener {
+
+            if (isSpeaking) {
+                stopSpeaking()
+            } else {
+                speakOut()
+            }
+        }
 
         btnCopy.setOnClickListener {
             if (
@@ -679,6 +808,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupKeyboardDockHandling() {
+
+        // All four dock items are inside the same dock container.
+        val dockContainer = dockChats.parent as? View
+
+        if (dockContainer == null) {
+            Log.e("MainActivity", "Dock container not found")
+            return
+        }
+
+        val root = findViewById<View>(android.R.id.content)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+
+            val keyboardVisible =
+                insets.isVisible(WindowInsetsCompat.Type.ime())
+
+            if (keyboardVisible) {
+                // Keyboard is open → completely hide bottom dock
+                dockContainer.visibility = View.GONE
+            } else {
+                // Keyboard is closed → show dock normally
+                dockContainer.visibility = View.VISIBLE
+            }
+
+            insets
+        }
+
+        ViewCompat.requestApplyInsets(root)
+    }
+
     private fun highlightCurrentPage(current: LinearLayout) {
         val docks = listOf(dockChats, dockTranslate, dockCalls, dockSettings)
         docks.forEach { dock ->
@@ -749,79 +909,175 @@ class MainActivity : AppCompatActivity() {
         }
         val srcCode = languageItems[spinnerSource.selectedItemPosition].second
         val tgtCode = languageItems[spinnerTarget.selectedItemPosition].second
-        btnTranslate.isEnabled = false
-        btnTranslate.contentDescription = "Translating"
-        btnTranslate.alpha = 0.5f
+        setTranslateButtonEnabled(false)
+
         runTranslation(text, srcCode, tgtCode)
     }
 
-    private fun runTranslation(text: String, srcCode: String, tgtCode: String) {
-        translator?.close()
-        translator = Translation.getClient(
-            TranslatorOptions.Builder().setSourceLanguage(srcCode).setTargetLanguage(tgtCode).build()
-        )
-        val conditions = DownloadConditions.Builder().build()
+    private fun runTranslation(
+        text: String,
+        srcCode: String,
+        tgtCode: String
+    ) {
 
-        outputTextView.text = "Preparing translation..."
-        btnTranslate.isEnabled = false
-        btnTranslate.alpha = 0.5f
+        // ---------------------------------
+        // STEP 1: CHECK INTERNET FIRST
+        // ---------------------------------
+
+        if (!isInternetAvailable()) {
+
+            outputTextView.text =
+                "Model download failed. Check your internet connection.Once downloaded you can use offline"
+
+            Toast.makeText(
+                this,
+                "No internet connection. Unable to download the language model.",
+                Toast.LENGTH_LONG
+            ).show()
+
+            setTranslateButtonEnabled(true)
+
+            return
+        }
+
+        // Close previous translator
+        translator?.close()
+
+        // Create translator
+        translator = Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(srcCode)
+                .setTargetLanguage(tgtCode)
+                .build()
+        )
+
+        val conditions =
+            DownloadConditions.Builder()
+                .build()
+
+        outputTextView.text =
+            "Preparing translation..."
+
+        Log.d(
+            "TRANSLATION_MODEL",
+            "Starting model check/download: $srcCode -> $tgtCode"
+        )
+
+        setTranslateButtonEnabled(false)
+
+        // ---------------------------------
+        // STEP 2: DOWNLOAD TIMEOUT
+        // ---------------------------------
+
+        var downloadFinished = false
+
         val handler = Handler(Looper.getMainLooper())
 
         val timeoutRunnable = Runnable {
 
-            if (outputTextView.text == "Preparing translation...") {
+            if (!downloadFinished) {
+                downloadFinished = true
+                Log.e(
+                    "TRANSLATION_MODEL",
+                    "Model download timed out"
+                )
 
                 outputTextView.text =
-                    "Internet required to download this language once."
+                    "Model download failed. Please check your internet connection."
 
-                AlertDialog.Builder(this)
-                    .setTitle("Language Pack Required")
-                    .setMessage(
-                        "This language pack has not been downloaded yet.\n\nConnect to the internet once to download it.\n\nAfter download, translation will work offline."
-                    )
-                    .setPositiveButton("OK", null)
-                    .show()
+                Toast.makeText(
+                    this,
+                    "Model download failed or is taking too long. Please check your internet connection and try again.",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                setTranslateButtonEnabled(true)
             }
         }
 
-        handler.postDelayed(timeoutRunnable, 5000)
+        // Wait maximum 30 seconds
+        handler.postDelayed(
+            timeoutRunnable,
+            30_000
+        )
+
+
+        // ---------------------------------
+        // STEP 3: DOWNLOAD MODEL
+        // ---------------------------------
 
         translator!!.downloadModelIfNeeded(conditions)
             .addOnSuccessListener {
-                btnTranslate.isEnabled = true
-                handler.removeCallbacks(timeoutRunnable)
 
-                outputTextView.text = "Translating..."
+                downloadFinished = true
+
+                handler.removeCallbacks(
+                    timeoutRunnable
+                )
+
+                Log.d(
+                    "TRANSLATION_MODEL",
+                    "Model ready/download successful: $srcCode -> $tgtCode"
+                )
+
+                outputTextView.text =
+                    "Translating..."
+
                 translator!!.translate(text)
-                    .addOnSuccessListener { translated -> outputTextView.text = translated
-                        btnTranslate.isEnabled = true
+
+                    .addOnSuccessListener { translated ->
+
+                        outputTextView.text =
+                            translated
+
+                        setTranslateButtonEnabled(true)
+
                         inputEditText.requestFocus()
 
                         inputEditText.setSelection(
                             inputEditText.text.length
-                        )}
-                    .addOnFailureListener {
+                        )
+                    }
+
+                    .addOnFailureListener { exception ->
+
+                        Log.e(
+                            "TRANSLATION",
+                            "Translation failed",
+                            exception
+                        )
 
                         outputTextView.text =
                             "Unable to translate. Please try again."
 
-                        btnTranslate.isEnabled = true
+                        setTranslateButtonEnabled(true)
                     }
             }
-            .addOnFailureListener {
 
-                handler.removeCallbacks(timeoutRunnable)
+            .addOnFailureListener { exception ->
+
+                downloadFinished = true
+
+                handler.removeCallbacks(
+                    timeoutRunnable
+                )
+
+                Log.e(
+                    "TRANSLATION_MODEL",
+                    "Model download failed: $srcCode -> $tgtCode",
+                    exception
+                )
 
                 outputTextView.text =
-                    "Internet required to download this language once."
+                    "Model download failed. Check your internet connection."
 
-                AlertDialog.Builder(this)
-                    .setTitle("Translation Unavailable")
-                    .setMessage(
-                        "Connect to the internet once to download the selected language pack.\n\nAfter download, translation will work offline."
-                    )
-                    .setPositiveButton("OK", null)
-                    .show()
+                Toast.makeText(
+                    this,
+                    "Model download failed. Check your internet connection and try again.",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                setTranslateButtonEnabled(true)
             }
     }
 
@@ -848,10 +1104,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun speakOut() {
-        val text = outputTextView.text.toString()
+
+        val text = outputTextView.text.toString().trim()
+
         if (
             text.isBlank() ||
-            text == "Translation will appear here"
+            text == "Translation will appear here" ||
+            text == "Ready to translate"
         ) {
 
             Toast.makeText(
@@ -862,11 +1121,20 @@ class MainActivity : AppCompatActivity() {
 
             return
         }
-        val tgtCode = languageItems[spinnerTarget.selectedItemPosition].second
-        val targetLocale = languageLocaleMap[tgtCode] ?: Locale.ENGLISH
+
+        val tgtCode =
+            languageItems[
+                spinnerTarget.selectedItemPosition
+            ].second
+
+        val targetLocale =
+            languageLocaleMap[tgtCode] ?: Locale.ENGLISH
+
         if (currentTTSLocale != targetLocale) {
 
-            val result = tts?.isLanguageAvailable(targetLocale)
+            val result =
+                tts?.isLanguageAvailable(targetLocale)
+                    ?: TextToSpeech.LANG_NOT_SUPPORTED
 
             if (
                 result == TextToSpeech.LANG_AVAILABLE ||
@@ -888,7 +1156,115 @@ class MainActivity : AppCompatActivity() {
                 return
             }
         }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "tts-translate")
+
+        // Split long text into safe TTS chunks
+        ttsChunks = splitTextForTts(text)
+
+        currentTtsChunkIndex = 0
+        isSpeaking = true
+        updateSpeakButton()
+
+        speakNextChunk()
+    }
+
+    private fun splitTextForTts(
+        text: String
+    ): List<String> {
+
+        val maxChunkLength = 3500
+
+        val chunks = mutableListOf<String>()
+
+        var remaining = text.trim()
+
+        while (remaining.length > maxChunkLength) {
+
+            var splitIndex =
+                remaining.lastIndexOf(
+                    ".",
+                    maxChunkLength
+                )
+
+            if (splitIndex <= 0) {
+                splitIndex =
+                    remaining.lastIndexOf(
+                        " ",
+                        maxChunkLength
+                    )
+            }
+
+            // No suitable sentence or space found
+            if (splitIndex <= 0) {
+                splitIndex = maxChunkLength
+            }
+
+            val chunk =
+                remaining
+                    .substring(0, splitIndex + 1)
+                    .trim()
+
+            if (chunk.isNotBlank()) {
+                chunks.add(chunk)
+            }
+
+            remaining =
+                remaining
+                    .substring(splitIndex + 1)
+                    .trim()
+        }
+
+        if (remaining.isNotBlank()) {
+            chunks.add(remaining)
+        }
+
+        return chunks
+    }
+
+
+    private fun speakNextChunk() {
+
+        if (!isSpeaking) {
+            return
+        }
+
+        if (currentTtsChunkIndex >= ttsChunks.size) {
+
+            isSpeaking = false
+            currentTtsChunkIndex = 0
+            updateSpeakButton()
+            return
+        }
+
+        val chunk =
+            ttsChunks[currentTtsChunkIndex]
+
+        val utteranceId =
+            "tts_chunk_$currentTtsChunkIndex"
+
+        val result =
+            tts?.speak(
+                chunk,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                utteranceId
+            )
+
+        if (result == TextToSpeech.SUCCESS) {
+            currentTtsChunkIndex++
+        } else {
+            stopSpeaking()
+        }
+    }
+
+    private fun stopSpeaking() {
+
+        isSpeaking = false
+
+        ttsChunks = emptyList()
+        currentTtsChunkIndex = 0
+
+        tts?.stop()
+        updateSpeakButton()
     }
 
 

@@ -19,6 +19,6 @@ class AboutActivity : AppCompatActivity() {
         }
 
         findViewById<TextView>(R.id.txtVersion).text =
-            "Version 1.1.0"
+            "Version 2.0"
     }
 }

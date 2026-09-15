@@ -34,6 +34,8 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.view.WindowCompat
 import org.json.JSONArray
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 
 data class ContactItem(
@@ -60,6 +62,35 @@ class CallActivity : AppCompatActivity() {
     private lateinit var dockSettings: LinearLayout
     private var searchPermissionToastShown = false
     private var callTimeoutHandler: Handler? = null
+
+    private val deleteHandler = Handler(Looper.getMainLooper())
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var txtEmptyCalls: TextView
+    private val deleteRunnable = object : Runnable {
+
+        private lateinit var recyclerView: RecyclerView
+        private lateinit var txtEmptyCalls: TextView
+
+
+        override fun run() {
+
+            val start = edtPhoneNumber.selectionStart
+
+            if (start > 0) {
+
+                edtPhoneNumber.text.delete(
+                    start - 1,
+                    start
+                )
+
+                edtPhoneNumber.setSelection(start - 1)
+
+                deleteHandler.postDelayed(this, 60)
+            }
+
+        }
+
+    }
     private fun startOutgoingTimeout() {
 
         callTimeoutHandler?.removeCallbacksAndMessages(null)
@@ -114,7 +145,32 @@ class CallActivity : AppCompatActivity() {
     private val REQUEST_CONTACT = 100
     private lateinit var recyclerAdapter: ContactsAdapter
     private val contactsList = mutableListOf<ContactItem>()
-    private val countryCodes = listOf("+1", "+91", "+44", "+81", "+61", "+49")
+    private val countryCodes = listOf(
+        "+1",   // United States, Canada
+        "+91",  // India
+        "+44",  // United Kingdom
+        "+81",  // Japan
+        "+61",  // Australia
+        "+49",  // Germany
+        "+33",  // France
+        "+39",  // Italy
+        "+34",  // Spain
+        "+31",  // Netherlands
+        "+46",  // Sweden
+        "+41",  // Switzerland
+        "+65",  // Singapore
+        "+60",  // Malaysia
+        "+62",  // Indonesia
+        "+63",  // Philippines
+        "+66",  // Thailand
+        "+82",  // South Korea
+        "+86",  // China
+        "+971", // United Arab Emirates
+        "+966", // Saudi Arabia
+        "+27",  // South Africa
+        "+55",  // Brazil
+        "+52"   // Mexico
+    )
 
 
 
@@ -204,10 +260,23 @@ class CallActivity : AppCompatActivity() {
     private val voiceListener = object : VoiceCall.Listener {
 
         override fun onRinging(call: VoiceCall) {
+            Log.e("CALL_TRACE", "STEP-2 Caller received Ringing callback")
             Log.d("CallActivity", "📞 Ringing")
+
+            val intent = Intent(
+                this@CallActivity,
+                CallForegroundService::class.java
+            )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
         }
 
         override fun onConnected(call: VoiceCall) {
+            Log.e("CALL_TRACE", "STEP-3 Caller Connected")
             Log.d("CallActivity", "✅ Caller connected")
 
             CallStateManager.setOutgoing(call)
@@ -242,17 +311,32 @@ class CallActivity : AppCompatActivity() {
             Log.d("CallActivity", "📴 Caller disconnected")
 
             callTimeoutHandler?.removeCallbacksAndMessages(null)
-
+            stopService(
+                Intent(
+                    this@CallActivity,
+                    CallForegroundService::class.java
+                )
+            )
             runOnUiThread {
                 finish()
             }
         }
 
         override fun onConnectFailure(call: VoiceCall, error: CallException) {
+            Log.e(
+                "CALL_TRACE",
+                "STEP-4 Caller Connect Failed : ${error.message}"
+            )
             isCalling = false
             callTimeoutHandler?.removeCallbacksAndMessages(null)
             Log.e("CallActivity", "❌ Call failed: ${error.message}")
             CallStateManager.endCall(this@CallActivity)
+            stopService(
+                Intent(
+                    this@CallActivity,
+                    CallForegroundService::class.java
+                )
+            )
             runOnUiThread {
                 Toast.makeText(this@CallActivity, "Call failed", Toast.LENGTH_SHORT).show()
             }
@@ -281,6 +365,8 @@ class CallActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
 
         super.onCreate(savedInstanceState)
+        MissedCallManager.clearNotifications(this)
+        MissedCallManager.clearAll(this)
 
         WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_call)
@@ -294,8 +380,18 @@ class CallActivity : AppCompatActivity() {
         btnDeleteNumber = findViewById(R.id.btnDeleteNumber)
         dialerPanel = findViewById(R.id.dialerPanel)
         fabDialer = findViewById(R.id.fabDialer)
+        setupSearchKeyboardDock()
+        // Disable Android keyboard (use only custom dialpad)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            edtPhoneNumber.showSoftInputOnFocus = false
+        }
 
+        edtPhoneNumber.isLongClickable = false
+        edtPhoneNumber.setTextIsSelectable(false)
 
+        dialerPanel.visibility = View.GONE
+        findViewById<View>(R.id.bottomDock).visibility = View.VISIBLE
+        fabDialer.setImageResource(R.drawable.ic_dialpad)
 
 
         val dragView = dialerPanel // 🔥 entire panel draggable
@@ -379,35 +475,57 @@ class CallActivity : AppCompatActivity() {
             onVideoClick = { number -> startAppVideoCall(number) },
             onDeleteClick = { peer -> deleteHistory(peer) },
             onItemClick = { number ->
-                // ✅ SAME behavior as clicking call button
-                startSmartVoiceCall(number)
-            }
+                // do nothing.
+                }
         )
-        val recyclerView = findViewById<RecyclerView>(R.id.recyclerMixed)
+
+        recyclerView = findViewById(R.id.recyclerMixed)
+        txtEmptyCalls = findViewById(R.id.txtEmptyCalls)
+
         recyclerView.adapter = recyclerAdapter
         recyclerView.layoutManager = LinearLayoutManager(this)
-        recyclerAdapter.updateList(listOf("No contact found"))
+
+
+        // 🔥 CALL HISTORY DOES NOT DEPEND ON CONTACTS PERMISSION
+        loadCachedHistory()
+        loadCallHistory()
+
+// 🔥 CONTACTS ARE ONLY USED FOR CONTACT NAMES / SEARCH
         if (hasContactPermission()) {
-
             loadPhoneContacts()
-
-            // 🔥 LOAD OFFLINE CACHE IMMEDIATELY
-            loadCachedHistory()
-
-            // 🔥 THEN REFRESH FROM SERVER
-            loadCallHistory()
+            downloadRegisteredUsers()
         }
+// Close dialer and hide dialpad icon when search is clicked
+        searchBar.setOnClickListener {
+            closeDialer()
+            fabDialer.visibility = View.GONE
+        }
+
+// Close dialer and hide dialpad icon when search gets focus
+        searchBar.setOnFocusChangeListener { _, hasFocus ->
+
+            if (hasFocus) {
+
+                closeDialer()
+
+                // Hide dialpad icon while searching
+                fabDialer.visibility = View.GONE
+
+            } else {
+
+                // Show dialpad icon again when search loses focus
+                fabDialer.visibility = View.VISIBLE
+            }
+        }
+
+
+
 
         searchBar.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                // 🔥 AUTO CLOSE DIALER WHEN SEARCHING
-                if (s.toString().isNotEmpty() && dialerPanel.visibility == View.VISIBLE) {
-                    dialerPanel.visibility = View.GONE
-                    fabDialer.setImageResource(R.drawable.ic_dialpad)
-                    findViewById<View>(R.id.bottomDock).visibility = View.VISIBLE
-                }
+
 
                 val query = s.toString().trim()
 
@@ -500,30 +618,85 @@ class CallActivity : AppCompatActivity() {
 
             startActivityForResult(intent, REQUEST_CONTACT)
         }
-
         btnDeleteNumber.setOnClickListener {
-            val text = edtPhoneNumber.text.toString()
-            if (text.isNotEmpty()) edtPhoneNumber.setText(text.dropLast(1))
 
+            val start = edtPhoneNumber.selectionStart
+
+            if (start > 0) {
+
+                edtPhoneNumber.text.delete(
+                    start - 1,
+                    start
+                )
+
+                edtPhoneNumber.setSelection(start - 1)
+
+            }
+
+        }
+
+        btnDeleteNumber.setOnLongClickListener {
+
+            deleteHandler.post(deleteRunnable)
+
+            true
+        }
+
+        btnDeleteNumber.setOnTouchListener { _, event ->
+
+            when (event.action) {
+
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+
+                    deleteHandler.removeCallbacks(deleteRunnable)
+
+                }
+
+            }
+
+            false
         }
 
         val dialerGrid = findViewById<GridLayout>(R.id.dialerGrid)
         for (i in 0 until dialerGrid.childCount) {
             val child = dialerGrid.getChildAt(i)
-            if (child is Button) child.setOnClickListener { edtPhoneNumber.append(child.text) }
+            if (child is Button) {
+
+                child.setOnClickListener {
+
+                    val start = edtPhoneNumber.selectionStart
+
+                    edtPhoneNumber.text.insert(
+                        start,
+                        child.text.toString()
+                    )
+
+                    edtPhoneNumber.setSelection(
+                        start + child.text.length
+                    )
+
+                }
+
+            }
         }
 
+
+
+
         btnAudioCall.setOnClickListener {
-            val fullNumber = normalizePhoneWithCountry(edtPhoneNumber.text.toString())
-            if (fullNumber.isNotEmpty()) startSmartVoiceCall(fullNumber)
-            else Toast.makeText(this, "Enter a phone number", Toast.LENGTH_SHORT).show()
+
+            val number = getDialedNumber() ?: return@setOnClickListener
+
+            startSmartVoiceCall(number)
         }
 
 
         btnVideoCall.setOnClickListener {
-            val peer = edtPhoneNumber.text.toString().trim()
-            if (peer.isNotEmpty()) startAppVideoCall(peer)
-            else Toast.makeText(this, "Enter a user/identity", Toast.LENGTH_SHORT).show()
+            val number = getDialedNumber() ?: return@setOnClickListener
+            startAppVideoCall(number)
+
+
         }
 
         val bottomDock = findViewById<View>(R.id.bottomDock)
@@ -550,25 +723,34 @@ class CallActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
 
-        // Only reload history if search bar is empty
-        if (searchBar.text.toString().trim().isEmpty()) {
-
-            // 🔥 SHOW CACHE FIRST
-            loadCachedHistory()
-
-            // 🔥 THEN TRY SERVER
-            loadCallHistory()
+        // Don't reload history while user is searching
+        if (searchBar.text.toString().trim().isNotEmpty()) {
+            return
         }
 
+        // 🔥 Always show local history immediately
+        loadCachedHistory()
+
+        // 🔥 Then refresh history from server
+        loadCallHistory()
+
+        // 🔥 Contacts are optional
         if (hasContactPermission()) {
-
-            if (searchBar.text.toString().isEmpty()) {
-                loadCallHistory()
-            }
-
             loadPhoneContacts()
             downloadRegisteredUsers()
         }
+    }
+
+    private fun getDialedNumber(): String? {
+
+        val input = edtPhoneNumber.text.toString().trim()
+
+        if (input.isEmpty()) {
+            Toast.makeText(this, "Enter a user/identity", Toast.LENGTH_SHORT).show()
+            return null
+        }
+
+        return normalizePhoneWithCountry(input)
     }
 
     private fun deleteHistory(peer: String) {
@@ -595,6 +777,49 @@ class CallActivity : AppCompatActivity() {
         } else {
             dialerPanel.visibility = View.VISIBLE
             fabDialer.setImageResource(R.drawable.ic_backspace)
+        }
+    }
+
+    private fun setupSearchKeyboardDock() {
+
+        val bottomDock = findViewById<View>(R.id.bottomDock)
+
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+
+            val keyboardVisible =
+                insets.isVisible(WindowInsetsCompat.Type.ime())
+
+            if (keyboardVisible && searchBar.hasFocus()) {
+
+                // Close dialpad
+                closeDialer()
+
+                // Hide bottom dock while searching
+                bottomDock.visibility = View.GONE
+
+                // Hide dialpad icon while keyboard is open
+                fabDialer.visibility = View.GONE
+
+            } else if (!keyboardVisible) {
+
+                // Keyboard closed using Back
+
+                // Remove cursor/focus from search bar
+                if (searchBar.hasFocus()) {
+                    searchBar.clearFocus()
+                }
+
+                // Show bottom dock again
+                bottomDock.visibility = View.VISIBLE
+
+                // Show dialpad icon again
+                fabDialer.visibility = View.VISIBLE
+
+                // Make sure normal dialpad icon is shown
+                fabDialer.setImageResource(R.drawable.ic_dialpad)
+            }
+
+            insets
         }
     }
 
@@ -713,12 +938,15 @@ class CallActivity : AppCompatActivity() {
                 loadCallHistory()
 
             } else {
-
                 Toast.makeText(
                     this,
-                    "Contacts permission is required to pick contacts",
-                    Toast.LENGTH_LONG
+                    "Contacts permission denied. Call history will still be available.",
+                    Toast.LENGTH_SHORT
                 ).show()
+
+                // 🔥 History does NOT depend on Contacts permission
+                loadCachedHistory()
+                loadCallHistory()
             }
         }
     }
@@ -798,6 +1026,20 @@ class CallActivity : AppCompatActivity() {
         }
 
         Log.d("DEBUG", "Loaded contacts: ${contactsList.size}")
+    }
+
+
+    private fun closeDialer() {
+
+        if (dialerPanel.visibility == View.VISIBLE) {
+
+            dialerPanel.animate().cancel()
+
+            dialerPanel.visibility = View.GONE
+            dialerPanel.translationY = 0f
+
+            fabDialer.setImageResource(R.drawable.ic_dialpad)
+        }
     }
 
 
@@ -895,7 +1137,10 @@ class CallActivity : AppCompatActivity() {
 
         isCalling = true
         CallStateManager.isCallEnded = false
-
+        MissedCallManager.clearMissedNumber(
+            this,
+            PhoneUtils.normalizeIdentity(targetNumber)
+        )
 
         if (!hasAudioPermission()) {
             isCalling = false
@@ -926,11 +1171,7 @@ class CallActivity : AppCompatActivity() {
             }
 
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(Intent(this, CallForegroundService::class.java))
-            } else {
-                startService(Intent(this, CallForegroundService::class.java))
-            }
+
 
 
             val token = json.optString("token")
@@ -993,6 +1234,13 @@ class CallActivity : AppCompatActivity() {
                 val options = ConnectOptions.Builder(token)
                     .params(mapOf("To" to "+${PhoneUtils.normalizeIdentity(targetNumber)}"))
                     .build()
+                Log.e(
+                    "CALL_TRACE",
+                    "STEP-1 Caller starting Voice.connect() " +
+
+                            "TwilioReady=${(application as VoiceApp).isTwilioReady} " +
+                            "State=${CallStateManager.state}"
+                )
 
                 val call = Voice.connect(this, options, voiceListener)
                 startOutgoingTimeout()
@@ -1087,6 +1335,11 @@ class CallActivity : AppCompatActivity() {
 
         isCalling = true
         CallStateManager.isCallEnded = false
+
+        MissedCallManager.clearMissedNumber(
+            this,
+            PhoneUtils.normalizeIdentity(peerIdentity)
+        )
         if (!hasAudioPermission()) {
 
             isCalling = false
@@ -1389,13 +1642,38 @@ class CallActivity : AppCompatActivity() {
 
 
     private fun loadCachedHistory() {
+
         val cached = prefs.getString("call_history_cache", null)
 
-        if (cached != null) {
-            val list = cached.split("||")
-            recyclerAdapter.updateList(list)
+        // No cache or empty cache = absolutely no call history
+        if (cached.isNullOrBlank()) {
+
+            recyclerAdapter.updateList(emptyList())
+
+            recyclerView.visibility = View.GONE
+            txtEmptyCalls.visibility = View.VISIBLE
+
+            return
+        }
+
+        // Remove any empty/corrupt entries
+        val list = cached
+            .split("||")
+            .filter { it.isNotBlank() }
+
+        if (list.isEmpty()) {
+
+            recyclerAdapter.updateList(emptyList())
+
+            recyclerView.visibility = View.GONE
+            txtEmptyCalls.visibility = View.VISIBLE
+
         } else {
-            recyclerAdapter.updateList(listOf("No calls yet"))
+
+            txtEmptyCalls.visibility = View.GONE
+            recyclerView.visibility = View.VISIBLE
+
+            recyclerAdapter.updateList(list)
         }
     }
     private fun loadCallHistory() {
@@ -1420,7 +1698,7 @@ class CallActivity : AppCompatActivity() {
                 val totalCalls = obj.optInt("total_calls", 0)
                 val lastRaw = obj.optString("last_called", "")
                 val direction = obj.optString("last_direction", "outgoing")
-
+                val callStatus = obj.optString("call_status","CONNECTED")
                 if (peer.isEmpty() || lastRaw.isEmpty()) continue
 
                 try {
@@ -1450,8 +1728,13 @@ class CallActivity : AppCompatActivity() {
                     }
 
                     val displayName = savedContact?.name ?: formatInternational(peer)
-
-                    list.add("$displayName|$peer|$totalCalls|$formattedTime|$direction")
+                    Log.e(
+                        "CALL_HISTORY_DEBUG",
+                        "direction=$direction status=$callStatus"
+                    )
+                    list.add(
+                        "$displayName|$peer|$totalCalls|$formattedTime|$direction|$callStatus"
+                    )
 
                 } catch (e: Exception) {
                     Log.e("CallHistory", "Date parse failed: $lastRaw")
@@ -1461,10 +1744,19 @@ class CallActivity : AppCompatActivity() {
             prefs.edit().putString("call_history_cache", list.joinToString("||")).apply()
 
             runOnUiThread {
-                recyclerAdapter.updateList(
-                    if (list.isEmpty()) listOf("No calls yet")
-                    else list
-                )
+                if (list.isEmpty()) {
+                    // IMPORTANT: Remove any previously displayed item
+                    recyclerAdapter.updateList(emptyList())
+                    recyclerView.visibility = View.GONE
+                    txtEmptyCalls.visibility = View.VISIBLE
+
+                } else {
+
+                    txtEmptyCalls.visibility = View.GONE
+                    recyclerView.visibility = View.VISIBLE
+
+                    recyclerAdapter.updateList(list)
+                }
             }
         }
     }
@@ -1472,6 +1764,7 @@ class CallActivity : AppCompatActivity() {
 
 
     override fun onDestroy() {
+        deleteHandler.removeCallbacks(deleteRunnable)
         super.onDestroy()
         callTimeoutHandler?.removeCallbacksAndMessages(null)
     }

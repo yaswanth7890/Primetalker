@@ -165,24 +165,36 @@
             android:screenOrientation="portrait"/>
 
 
+        <!-- StartupActivity: app entry/router -->
+        <activity
+            android:name="com.example.myapplication.StartupActivity"
+            android:screenOrientation="portrait"
+            android:exported="true">
 
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+        </activity>
 
         <!-- MainActivity -->
-        <activity android:name="com.example.myapplication.MainActivity"
-            android:screenOrientation="portrait"/>
+        <activity
+            android:name="com.example.myapplication.MainActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
 
         <!-- LoginActivity: launcher -->
         <activity
             android:name="com.example.myapplication.LoginActivity"
             android:screenOrientation="portrait"
-            android:exported="true"
+            android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MyApplication">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+
         </activity>
+
+
 
     </application>
 </manifest>

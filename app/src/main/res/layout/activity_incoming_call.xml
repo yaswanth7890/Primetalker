@@ -1,90 +1,128 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:fitsSystemWindows="true"
+
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1C1C1C"
+    android:background="#2C3E50"
+    android:fitsSystemWindows="true"
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp"
     tools:context=".IncomingCallActivity">
+
+    <!-- Caller image -->
 
     <ImageView
         android:id="@+id/imgCaller"
         android:layout_width="120dp"
         android:layout_height="120dp"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="100dp"
-        android:src="@drawable/ic_user_placeholder"
+        android:contentDescription="Caller profile picture"
         android:scaleType="centerCrop"
-        android:background="@android:drawable/picture_frame"
-        android:padding="8dp" />
+        android:src="@drawable/ic_user_placeholder"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        android:layout_marginTop="80dp" />
+
+    <!-- Caller name -->
 
     <TextView
         android:id="@+id/txtCallerName"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_below="@id/imgCaller"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="18dp"
+        android:gravity="center"
+        android:maxLines="2"
+        android:ellipsize="end"
         android:text="Incoming Call"
+        android:textColor="#FFFFFF"
         android:textSize="24sp"
         android:textStyle="bold"
-        android:textColor="#FFFFFF" />
+        app:layout_constraintTop_toBottomOf="@id/imgCaller"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Caller number -->
 
     <TextView
         android:id="@+id/txtCallerNumber"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_below="@id/txtCallerName"
-        android:layout_centerHorizontal="true"
         android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:maxLines="1"
+        android:ellipsize="middle"
         android:text="+91 9876543210"
+        android:textColor="#AAAAAA"
         android:textSize="18sp"
-        android:textColor="#AAAAAA" />
+        app:layout_constraintTop_toBottomOf="@id/txtCallerName"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Call type -->
 
     <TextView
         android:id="@+id/txtCallType"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_below="@id/txtCallerNumber"
-        android:layout_centerHorizontal="true"
         android:layout_marginTop="8dp"
         android:text="Video Call"
+        android:textColor="#AAAAAA"
         android:textSize="16sp"
-        android:textColor="#AAAAAA" />
+        app:layout_constraintTop_toBottomOf="@id/txtCallerNumber"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
+
+
+    <!-- Incoming call controls -->
+    <!-- Incoming call controls -->
     <LinearLayout
         android:id="@+id/callControls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_alignParentBottom="true"
-        android:layout_marginBottom="60dp"
-        android:gravity="center"
+        android:layout_marginStart="40dp"
+        android:layout_marginEnd="40dp"
+        android:layout_marginBottom="55dp"
         android:orientation="horizontal"
-        android:weightSum="2">
+        android:gravity="center_vertical"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
 
+        <!-- REJECT -->
         <ImageButton
             android:id="@+id/btnRejectCall"
-            android:layout_width="100dp"
-            android:layout_height="100dp"
-            android:layout_weight="1"
-            android:layout_marginEnd="40dp"
-            android:background="@android:color/transparent"
+            android:layout_width="80dp"
+            android:layout_height="80dp"
+            android:layout_marginEnd="0dp"
+            android:background="@drawable/call_button_ripple"
+            android:backgroundTint="#E53935"
             android:src="@drawable/endcall_icon"
-            android:contentDescription="Reject call"
-            app:tint="#F44336" />
+            android:scaleType="centerInside"
+            android:padding="16dp"
+            android:contentDescription="Reject call" />
 
+        <!-- Push ACCEPT button to the right -->
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <!-- ACCEPT -->
         <ImageButton
             android:id="@+id/btnAcceptCall"
-            android:layout_width="100dp"
-            android:layout_height="100dp"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            app:srcCompat="@android:drawable/ic_menu_call"
-            android:contentDescription="Accept call"
-            app:tint="#4CAF50" />
+            android:layout_width="80dp"
+            android:layout_height="80dp"
+            android:background="@drawable/call_button_ripple"
+            android:backgroundTint="#06FF00"
+            android:src="@drawable/ic_call_lift"
+            android:scaleType="centerInside"
+            android:padding="16dp"
+            android:contentDescription="Accept call" />
 
     </LinearLayout>
 
-
-</RelativeLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>

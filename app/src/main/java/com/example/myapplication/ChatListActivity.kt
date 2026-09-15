@@ -27,6 +27,11 @@ import android.view.ViewGroup
 import androidx.core.view.WindowCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.view.View
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 
 
 class ChatListActivity : AppCompatActivity() {
@@ -45,6 +50,60 @@ class ChatListActivity : AppCompatActivity() {
 
     private var emptyToastShown = false
     private val httpClient = okhttp3.OkHttpClient()
+
+    private fun deleteConversationFromServer(peer: String) {
+
+        val json = JSONObject().apply {
+            put("me", myIdentity)
+            put("peer", PhoneUtils.normalizeIdentity(peer))
+        }
+
+        val body =
+            json.toString()
+                .toRequestBody("application/json".toMediaType())
+
+        val request =
+            okhttp3.Request.Builder()
+                .url("${NetworkConfig.BASE_URL}/chat/deleteConversation")
+                .post(body)
+                .build()
+
+        httpClient.newCall(request).enqueue(
+            object : okhttp3.Callback {
+
+                override fun onFailure(
+                    call: okhttp3.Call,
+                    e: java.io.IOException
+                ) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@ChatListActivity,
+                            "Failed to delete chat from server",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                override fun onResponse(
+                    call: okhttp3.Call,
+                    response: okhttp3.Response
+                ) {
+                    response.use {
+
+                        if (!it.isSuccessful) {
+                            runOnUiThread {
+                                Toast.makeText(
+                                    this@ChatListActivity,
+                                    "Failed to delete chat from server",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             loadChats()
@@ -72,6 +131,7 @@ class ChatListActivity : AppCompatActivity() {
         dockSettings = findViewById(R.id.dock_settings_layout)
 
         setupDock()
+        setupSearchKeyboardDock()
 
         findViewById<ImageButton>(R.id.btnNewChat).setOnClickListener {
 
@@ -111,11 +171,19 @@ class ChatListActivity : AppCompatActivity() {
                     startActivity(i)
                 } else {
                     // new contact → check like callactivity
-                    checkUserRegistered(peer)
+                    checkUserRegisteredForChat(peer)
                 }
             },
             onLongPress = { peer ->
-                confirmDeleteChat(peer)
+
+                val isExistingChat = fullChatList.any {
+                    PhoneUtils.normalizeIdentity(it.peerIdentity) ==
+                            PhoneUtils.normalizeIdentity(peer)
+                }
+
+                if (isExistingChat) {
+                    confirmDeleteChat(peer)
+                }
             }
         )
 
@@ -238,6 +306,29 @@ class ChatListActivity : AppCompatActivity() {
         dockSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
             finish()
+        }
+    }
+
+    private fun setupSearchKeyboardDock() {
+
+        val bottomDock = findViewById<View>(R.id.bottomDock)
+        val etSearch = findViewById<EditText>(R.id.etSearch)
+
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+
+            val keyboardVisible =
+                insets.isVisible(WindowInsetsCompat.Type.ime())
+
+            if (keyboardVisible && etSearch.hasFocus()) {
+                // Search keyboard is open → completely hide bottom dock
+                bottomDock.visibility = View.GONE
+
+            } else if (!keyboardVisible) {
+                // Keyboard closed → restore bottom dock
+                bottomDock.visibility = View.VISIBLE
+            }
+
+            insets
         }
     }
 
@@ -403,7 +494,7 @@ class ChatListActivity : AppCompatActivity() {
                     )
                 ) {
 
-                    checkUserRegistered(selectedNumber!!)
+                    checkUserRegisteredForChat(selectedNumber!!)
 
                 }
             },
@@ -425,22 +516,28 @@ class ChatListActivity : AppCompatActivity() {
         }
         val btnStart = dialogView.findViewById<TextView>(R.id.btnStart)
         val btnCancel = dialogView.findViewById<TextView>(R.id.btnCancel)
-       val dialog= AlertDialog.Builder(this)
-            .setView(dialogView)
 
-            .create()
+        val dialog = BottomSheetDialog(this)
+
+        dialog.setContentView(dialogView)
+
+        dialog.setOnShowListener {
+
+            val bottomSheet = dialog.findViewById<View>(
+                com.google.android.material.R.id.design_bottom_sheet
+            )
+
+            bottomSheet?.let {
+
+                val behavior = BottomSheetBehavior.from(it)
+
+                behavior.isDraggable = true
+                behavior.isHideable = true
+                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
 
         dialog.show()
-
-        val window = dialog.window
-        val displayMetrics = resources.displayMetrics
-
-        val height = (displayMetrics.heightPixels * 0.85).toInt() // 85% screen
-
-        window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            height
-        )
         btnCancel.setOnClickListener {
             dialog.dismiss()
         }
@@ -455,7 +552,7 @@ class ChatListActivity : AppCompatActivity() {
             }
 
             if (selectedNumber != null) {
-                checkUserRegistered(selectedNumber!!)
+                checkUserRegisteredForChat(selectedNumber!!)
                 dialog.dismiss()
                 return@setOnClickListener
             }
@@ -474,17 +571,15 @@ class ChatListActivity : AppCompatActivity() {
 
             if (matched != null) {
                 val number = matched.split("|")[1]
-                checkUserRegistered(PhoneUtils.normalizeIdentity(number))
+                checkUserRegisteredForChat(
+                    PhoneUtils.normalizeIdentity(number)
+                )
                 dialog.dismiss()
             } else {
                 Toast.makeText(this, "Contact not found", Toast.LENGTH_SHORT).show()
             }
         }
-        val params = dialog.window?.attributes
-        dialog.window?.attributes = params
 
-// 🔥 THIS WILL NOW WORK
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
 
@@ -578,6 +673,8 @@ class ChatListActivity : AppCompatActivity() {
                     DbProvider.db.chatDao().deleteChat(myIdentity, peer)
                     loadChats()
                 }
+
+                deleteConversationFromServer(peer)
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -585,114 +682,116 @@ class ChatListActivity : AppCompatActivity() {
 
 
 
-    private fun checkUserRegistered(number: String) {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE)
-                as android.net.ConnectivityManager
-
-        val network = cm.activeNetwork
-
-        val capabilities = network?.let {
-            cm.getNetworkCapabilities(it)
-        }
-
-        if (capabilities == null ||
-            !capabilities.hasCapability(
-                android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
-            )
-        ) {
-
-            InviteUtils.invite(this, number)
-
-            return
-        }
-
-        val active = cm.activeNetworkInfo
-
-        if (active == null || !active.isConnected) {
-
-            InviteUtils.invite(
-                this,
-                number
-            )
-
-            return
-        }
-        val from = myIdentity
+    private fun checkUserRegisteredForChat(number: String) {
 
         val normalized = PhoneUtils.normalizeIdentity(number)
 
-        val json = org.json.JSONObject().apply {
-            put("fromIdentity", from)
-            put("toIdentity", number)
+        val json = JSONObject().apply {
+            put("numbers", JSONArray().apply {
+                put(normalized)
+            })
         }
 
-        val url = "${NetworkConfig.BASE_URL}/call-user"
+        val body = json.toString()
+            .toRequestBody("application/json".toMediaType())
 
         val request = okhttp3.Request.Builder()
-            .url(url)
-            .post(
-                json.toString().toRequestBody("application/json".toMediaType())
-            )
+            .url("${NetworkConfig.BASE_URL}/registered-users")
+            .post(body)
             .build()
 
         httpClient.newCall(request).enqueue(object : okhttp3.Callback {
 
-            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+            override fun onFailure(
+                call: okhttp3.Call,
+                e: java.io.IOException
+            ) {
                 runOnUiThread {
-                    Toast.makeText(this@ChatListActivity, "Network error", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@ChatListActivity,
+                        "Network error",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
 
-            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+            override fun onResponse(
+                call: okhttp3.Call,
+                response: okhttp3.Response
+            ) {
 
-                val body = response.body?.string().orEmpty()
+                val responseBody = response.body?.string().orEmpty()
 
                 if (!response.isSuccessful) {
-
                     runOnUiThread {
-
-                        InviteUtils.invite(
+                        Toast.makeText(
                             this@ChatListActivity,
-                            number
-                        )
-
+                            "Failed to check contact",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
-
                     return
                 }
 
-                val res = try {
+                try {
 
-                    JSONObject(body)
+                    val jsonResponse = JSONObject(responseBody)
+                    val registeredArray =
+                        jsonResponse.optJSONArray("registered")
+
+                    var isRegistered = false
+
+                    if (registeredArray != null) {
+                        for (i in 0 until registeredArray.length()) {
+
+                            val registeredNumber =
+                                PhoneUtils.normalizeIdentity(
+                                    registeredArray.getString(i)
+                                )
+
+                            if (registeredNumber == normalized) {
+                                isRegistered = true
+                                break
+                            }
+                        }
+                    }
+
+                    runOnUiThread {
+
+                        if (isRegistered) {
+
+                            // ONLY OPEN CHAT
+                            val intent =
+                                Intent(
+                                    this@ChatListActivity,
+                                    ChatActivity::class.java
+                                )
+
+                            intent.putExtra(
+                                "peer_identity",
+                                normalized
+                            )
+
+                            startActivity(intent)
+
+                        } else {
+
+                            // User is not registered
+                            InviteUtils.invite(
+                                this@ChatListActivity,
+                                number
+                            )
+                        }
+                    }
 
                 } catch (e: Exception) {
 
                     runOnUiThread {
-
-                        InviteUtils.invite(
+                        Toast.makeText(
                             this@ChatListActivity,
-                            number
-                        )
-
-                    }
-
-                    return
-                }
-
-                val status = res.optString("status")
-
-                runOnUiThread {
-
-                    if (status == "not_registered") {
-
-                        InviteUtils.invite(this@ChatListActivity,number)
-
-                    } else {
-
-                        val i = Intent(this@ChatListActivity, ChatActivity::class.java)
-                        i.putExtra("peer_identity", PhoneUtils.normalizeIdentity(number))
-                        startActivity(i)
-
+                            "Invalid server response",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             }

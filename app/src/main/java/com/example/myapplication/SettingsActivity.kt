@@ -20,6 +20,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import de.hdodenhof.circleimageview.CircleImageView
 import com.yalantis.ucrop.UCrop
 import java.io.File
+import android.util.Log
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -228,7 +234,18 @@ class SettingsActivity : AppCompatActivity() {
         set(v) = prefs.edit().putString("profile_uri", v).apply()
 
     private var profileName: String
-        get() = prefs.getString("profile_name", "") ?: ""
+        get() {
+            val name = prefs.getString("profile_name", "")?.trim()
+
+            return if (
+                name.isNullOrBlank() ||
+                name.equals("null", ignoreCase = true)
+            ) {
+                ""
+            } else {
+                name
+            }
+        }
         set(v) = prefs.edit().putString("profile_name", v).apply()
 
     private lateinit var radioVoiceGroup: RadioGroup
@@ -254,6 +271,15 @@ class SettingsActivity : AppCompatActivity() {
         imgProfile = findViewById(R.id.imgProfile)
 
         valueName = findViewById(R.id.tvName)
+
+// Show a safe default immediately.
+// The server profile, if available, will replace this later.
+        valueName.text =
+            if (profileName.isNotBlank()) {
+                profileName
+            } else {
+                "Add your name"
+            }
 
         dockChats = findViewById(R.id.dock_chats_layout)
         dockTranslate = findViewById(R.id.dock_translate_layout)
@@ -574,17 +600,85 @@ class SettingsActivity : AppCompatActivity() {
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Continue") { _, _ ->
 
-                    prefs.edit().clear().apply()
+                    // Capture credentials BEFORE clearing preferences.
+                    val refreshToken =
+                        prefs.getString("refresh_token", null)
 
-                    startActivity(
-                        Intent(this, LoginActivity::class.java).apply {
-                            flags =
-                                Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    val deviceId =
+                        prefs.getString("device_id", null)
+
+                    lifecycleScope.launch {
+
+                        // Revoke the server session first.
+                        if (!refreshToken.isNullOrBlank() &&
+                            !deviceId.isNullOrBlank()
+                        ) {
+
+                            try {
+                                withContext(Dispatchers.IO) {
+
+                                    val json = JSONObject().apply {
+                                        put("device_id", deviceId)
+                                        put("refresh_token", refreshToken)
+                                    }
+
+                                    httpPost(
+                                        "${NetworkConfig.BASE_URL}/auth/logout",
+                                        json
+                                    ) { _, _, _ ->
+                                        // Nothing required here.
+                                    }
+                                }
+
+                                Log.d(
+                                    "SettingsActivity",
+                                    "✅ Server logout request completed"
+                                )
+
+                            } catch (e: Exception) {
+
+                                Log.e(
+                                    "SettingsActivity",
+                                    "⚠️ Server logout failed",
+                                    e
+                                )
+                            }
                         }
-                    )
 
-                    finish()
+                        /*
+                         * Preserve device_id.
+                         *
+                         * device_id belongs to this installation/device,
+                         * not to the login session.
+                         */
+                        val savedDeviceId =
+                            prefs.getString("device_id", null)
+
+                        prefs.edit()
+                            .clear()
+                            .apply()
+
+                        if (!savedDeviceId.isNullOrBlank()) {
+                            prefs.edit()
+                                .putString("device_id", savedDeviceId)
+                                .apply()
+                        }
+
+                        // Return to LoginActivity and remove SettingsActivity
+                        // and the previous activity stack.
+                        startActivity(
+                            Intent(
+                                this@SettingsActivity,
+                                LoginActivity::class.java
+                            ).apply {
+                                flags =
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                            Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            }
+                        )
+
+                        finish()
+                    }
                 }
                 .show()
         }
@@ -674,11 +768,17 @@ class SettingsActivity : AppCompatActivity() {
             prefs.getString("identity", "")!!
                 .replace("[^0-9]".toRegex(), "")
 
+        if (identity.isBlank()) {
+            return
+        }
+
         httpGet(
             "${NetworkConfig.BASE_URL}/profile?identity=$identity"
         ) { success, response ->
 
-            if (!success || response == null) return@httpGet
+            if (!success || response == null) {
+                return@httpGet
+            }
 
             try {
 
@@ -693,17 +793,33 @@ class SettingsActivity : AppCompatActivity() {
                         profile.optString(
                             "display_name",
                             ""
-                        )
+                        ).trim()
 
-                    if (name.isNotBlank()) {
+                    val validName =
+                        name.isNotBlank() &&
+                                !name.equals("null", ignoreCase = true)
+
+                    if (validName) {
 
                         profileName = name
-
                         valueName.text = name
+
+                    } else {
+
+                        valueName.text =
+                            if (
+                                profileName.isNotBlank() &&
+                                !profileName.equals("null", ignoreCase = true)
+                            ) {
+                                profileName
+                            } else {
+                                "Add your name"
+                            }
                     }
                 }
 
             } catch (_: Exception) {
+                // Keep the currently displayed local/default name.
             }
         }
     }
@@ -759,14 +875,32 @@ class SettingsActivity : AppCompatActivity() {
 
         btnSave.setOnClickListener {
 
-            profileName =
+            val newName =
                 edtName.text.toString().trim()
 
-            valueName.text = profileName
+            // Do not allow empty names or spaces-only names.
+            if (newName.isBlank()) {
+
+                edtName.error = "Please enter your name"
+                edtName.requestFocus()
+
+                return@setOnClickListener
+            }
 
             val identity =
                 prefs.getString("identity", "")!!
                     .replace("[^0-9]".toRegex(), "")
+
+            if (identity.isBlank()) {
+
+                Toast.makeText(
+                    this,
+                    "Unable to identify user",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                return@setOnClickListener
+            }
 
             val json = JSONObject().apply {
 
@@ -777,7 +911,7 @@ class SettingsActivity : AppCompatActivity() {
 
                 put(
                     "displayName",
-                    profileName
+                    newName
                 )
 
                 put(
@@ -786,33 +920,39 @@ class SettingsActivity : AppCompatActivity() {
                 )
             }
 
+            // Prevent multiple clicks while updating.
+            btnSave.isEnabled = false
+
             httpPost(
                 "${NetworkConfig.BASE_URL}/profile/update",
                 json
             ) { success, _, _ ->
 
-                runOnUiThread {
+                btnSave.isEnabled = true
 
-                    if (success) {
+                if (success) {
 
-                        Toast.makeText(
-                            this,
-                            "Profile updated",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                    // Save locally ONLY after successful update.
+                    profileName = newName
+                    valueName.text = newName
 
-                    } else {
+                    Toast.makeText(
+                        this,
+                        "Profile updated",
+                        Toast.LENGTH_SHORT
+                    ).show()
 
-                        Toast.makeText(
-                            this,
-                            "Update failed",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    dialog.dismiss()
+
+                } else {
+
+                    Toast.makeText(
+                        this,
+                        "Update failed. Please try again",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
-
-            dialog.dismiss()
         }
 
         dialog.show()

@@ -276,6 +276,9 @@
                         android:id="@+id/rowHelp"
                         android:layout_width="match_parent"
                         android:layout_height="56dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
                         android:gravity="center_vertical"
                         android:paddingHorizontal="16dp"
                         android:text="Help &amp; Support"
@@ -293,6 +296,9 @@
                         android:layout_height="56dp"
                         android:gravity="center_vertical"
                         android:paddingHorizontal="16dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
                         android:text="Rate PrimeTalker"
                         android:textSize="15sp"
                         android:textColor="#0F172A"/>
@@ -331,6 +337,9 @@
                         android:gravity="center_vertical"
                         android:paddingHorizontal="16dp"
                         android:text="Privacy Policy"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
                         android:textSize="15sp"/>
 
                     <View
@@ -345,6 +354,9 @@
                         android:gravity="center_vertical"
                         android:paddingHorizontal="16dp"
                         android:text="Terms &amp; Conditions"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
                         android:textSize="15sp"/>
 
                     <View
@@ -359,6 +371,9 @@
                         android:gravity="center_vertical"
                         android:paddingHorizontal="16dp"
                         android:text="About PrimeTalker"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
                         android:textSize="15sp"/>
 
                     <View
@@ -372,7 +387,7 @@
                         android:layout_height="56dp"
                         android:gravity="center_vertical"
                         android:paddingHorizontal="16dp"
-                        android:text="Version 1.1.0"
+                        android:text="Version 2.0"
                         android:textSize="15sp"/>
 
                 </LinearLayout>
@@ -420,6 +435,9 @@
                             android:gravity="center_vertical"
                             android:paddingHorizontal="16dp"
                             android:text="Logout"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
                             android:textSize="15sp"
                             android:textColor="#0F172A"/>
 
@@ -435,6 +453,9 @@
                             android:gravity="center_vertical"
                             android:paddingHorizontal="16dp"
                             android:text="Delete Account"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
                             android:textSize="15sp"
                             android:textStyle="bold"
                             android:textColor="#DC2626"/>

@@ -68,6 +68,7 @@
     <!-- RecyclerView -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerMixed"
+        android:visibility="gone"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:paddingStart="12dp"
@@ -89,22 +90,44 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"/>
 
+    <TextView
+        android:id="@+id/txtEmptyCalls"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="No calls yet"
+        android:textColor="#888888"
+        android:textSize="16sp"
+        android:gravity="center"
+        android:padding="32dp"
+        android:visibility="gone"
+
+        app:layout_constraintTop_toBottomOf="@id/searchContainer"
+        app:layout_constraintBottom_toTopOf="@id/dialerPanel"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
     <!-- Dialer panel -->
     <LinearLayout
         android:id="@+id/dialerPanel"
-        android:layout_width="409dp"
-        android:layout_height="0dp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
         android:background="#F8F9FA"
         android:elevation="8dp"
-
-        android:orientation="vertical"
         android:padding="6dp"
         android:paddingTop="8dp"
         android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@id/bottomDock"
+
+        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior"
+
+        app:behavior_fitToContents="true"
+        app:behavior_hideable="false"
+        app:behavior_draggable="true"
+        app:behavior_peekHeight="88dp"
+
+        app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHeight_percent="0.58"
-        app:layout_constraintStart_toStartOf="parent">
+        app:layout_constraintBottom_toTopOf="@id/bottomDock">
 
 
         <!-- Scroll toggle -->
@@ -119,10 +142,12 @@
 
         <!-- Phone number input -->
         <LinearLayout
-            android:layout_width="340dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:layout_marginTop="2dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -135,7 +160,7 @@
                 android:importantForAccessibility="yes"
                 android:minWidth="56dp"
                 android:paddingStart="4dp"
-                android:paddingEnd="2dp" />
+                android:paddingEnd="0.5dp" />
 
             <ImageView
                 android:id="@+id/imgArrow"
@@ -149,7 +174,7 @@
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                 android:layout_width="0dp"
                 android:layout_height="60dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:hint="Phone"
                 app:boxBackgroundColor="#F1F3F4"
@@ -197,9 +222,11 @@
             android:id="@+id/dialerGrid"
 
             android:layout_height="wrap_content"
-            android:layout_width="340dp"
+            android:layout_width="match_parent"
             android:layout_gravity="center"
             android:layout_marginTop="0dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
             android:columnCount="3"
             android:rowCount="5"
             android:useDefaultMargins="false">

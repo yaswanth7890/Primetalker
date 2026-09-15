@@ -56,6 +56,10 @@ object CallStateManager {
     }
     // ---------------- INCOMING ----------------
     fun onIncomingInvite(context: Context, callInvite: CallInvite) {
+        Log.e(
+            "CALL_TRACE",
+            "STEP-7 Entered onIncomingInvite() State=$state"
+        )
         // 🚫 BLOCK if call already ended locally
         if (isCallEnded && state != State.IDLE) {
             Log.e("CALL_FIX", "🚫 Ignoring invite — call already ended")

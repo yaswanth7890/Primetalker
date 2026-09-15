@@ -117,12 +117,29 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             Log.w("FCM", "Missing twilio_identity or identity_display; cannot register FCM for calls")
         }
 
+
+        val identity =
+            getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                .getString("identity", null)
+                ?.replace("\\D".toRegex(), "")
+
+        if (!identity.isNullOrBlank()) {
+
+            (applicationContext as VoiceApp).registerTwilioVoice(
+                rawIdentity = identity,
+                force = true
+            )
+        }
+
+
+
     }
 
 
 
 
     override fun onMessageReceived(msg: RemoteMessage) {
+
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wl = pm.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
@@ -130,8 +147,40 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         )
         wl.acquire(10*1000L)
         val data = msg.data ?: return
+        Log.e(
+            "CALL_TRACE",
+            "STEP-5 FCM Received : $data"
+        )
         Log.d("FCM", "🔥 Incoming FCM data: $data")
+// 🔐 Single-device login enforcement
+        if (data["type"] == "SESSION_REVOKED") {
 
+            val prefs =
+                getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+
+            // Keep installation identity.
+            val deviceId =
+                prefs.getString("device_id", null)
+
+            // Remove login/account-session data.
+            prefs.edit()
+                .clear()
+                .apply()
+
+            // Restore installation identity.
+            if (!deviceId.isNullOrBlank()) {
+                prefs.edit()
+                    .putString("device_id", deviceId)
+                    .apply()
+            }
+
+            Log.w(
+                "FCM",
+                "🔐 SESSION_REVOKED - local login session cleared"
+            )
+
+            return
+        }
 // 🔥 STORE REAL CALLER FROM FCM
         if (data["caller_id"] != null) {
             IncomingCallHolder.callerId = data["caller_id"]
@@ -140,16 +189,51 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         try {
             Voice.handleMessage(this, data, object : MessageListener {
                 override fun onCallInvite(callInvite: CallInvite) {
+                    Log.e(
+                        "CALL_TRACE",
+                        "STEP-6 Twilio Invite Received From=${callInvite.from}"
+                    )
                     Log.d("Twilio", "Invite → CallStateManager")
                     CallStateManager.onIncomingInvite(applicationContext, callInvite)
                 }
 
-                override fun onCancelledCallInvite(cancelledCallInvite: CancelledCallInvite, callException: CallException?) {
-                    Log.d("Twilio", "❌ Cancelled invite from ${cancelledCallInvite.from}")
-                    // remove any existing incoming notification
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                override fun onCancelledCallInvite(
+                    cancelledCallInvite: CancelledCallInvite,
+                    callException: CallException?
+                ) {
+                    Log.e(
+                        "MISSED_TEST",
+                        "Twilio CancelledCallInvite received"
+                    )
+                    Log.d(
+                        "Twilio",
+                        "Cancelled invite from ${cancelledCallInvite.from}"
+                    )
+
+                    val nm =
+                        getSystemService(Context.NOTIFICATION_SERVICE)
+                                as NotificationManager
+
                     nm.cancel(9999)
 
+                    val number = CallStateManager.caller
+
+                    if (
+                        CallStateManager.state == CallStateManager.State.INCOMING &&
+                        CallStateManager.currentCall == null &&
+                        !number.isNullOrBlank()
+                    ) {
+
+                        Log.d("MISSED_TEST", "CancelledCallInvite -> Missed Call")
+
+                        MissedCallManager.onMissedCall(
+                            context = applicationContext,
+                            callerNumber = number,
+                            isVideo = CallStateManager.isVideoCall
+                        )
+                    }
+
+                    CallStateManager.endCall(applicationContext)
                 }
             })
         } catch (e: Exception) {
@@ -242,8 +326,26 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
             "END_CALL" -> {
 
-                Log.d("FCM","🔥 END_CALL received → force closing everything")
+                Log.e("MISSED_TEST", "END_CALL FCM received")
 
+                Log.d("FCM","🔥 END_CALL received → force closing everything")
+                 // Show missed call only if the incoming call was never answered
+                if (CallStateManager.state == CallStateManager.State.INCOMING &&
+                    CallStateManager.currentCall == null) {
+
+                    val number = CallStateManager.caller
+
+                    if (!number.isNullOrBlank()) {
+
+                        Log.d("MISSED_TEST", "Showing missed call from END_CALL")
+
+                        MissedCallManager.onMissedCall(
+                            context = applicationContext,
+                            callerNumber = number,
+                            isVideo = CallStateManager.isVideoCall
+                        )
+                    }
+                }
                 // 1. End state
                 CallStateManager.endCall(applicationContext)
 

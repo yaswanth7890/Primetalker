@@ -143,34 +143,74 @@ class ContactsAdapter(
             holder.itemView.setOnClickListener {
                 onItemClick(number)
             }
-
+// IMPORTANT: Search/recommended contacts must not show
+// the call-history delete popup on long press.
+            holder.itemView.setOnLongClickListener(null)
             return
         }
 
-        if (parts.size < 5) return
+        if (parts.size < 6) return
 
         val displayName = parts[0]
         val peer = parts[1]
         val totalCalls = parts[2]
         val time = parts[3]
         val direction = parts[4]
+        val callStatus = parts[5]
 
+        android.util.Log.e(
+            "ADAPTER_DEBUG",
+            "direction=$direction status=$callStatus item=$item"
+        )
         holder.name.text = displayName
         holder.name.setTypeface(null, android.graphics.Typeface.BOLD)
 
         holder.details.visibility = View.VISIBLE
-        holder.details.text =
-            "${formatInternational(peer)}\n($totalCalls) • $time"
-        holder.direction.visibility = View.VISIBLE
 
-        if (direction == "outgoing") {
-            holder.direction.setImageResource(android.R.drawable.arrow_up_float)
-            holder.direction.setColorFilter(android.graphics.Color.parseColor("#4CAF50"))
-        } else {
-            holder.direction.setImageResource(android.R.drawable.arrow_down_float)
-            holder.direction.setColorFilter(android.graphics.Color.parseColor("#F44336"))
+        holder.direction.visibility = View.VISIBLE
+        holder.direction.clearColorFilter()
+        holder.direction.imageTintList = null
+        if (
+            direction.equals("incoming", true) &&
+            callStatus.equals("CANCELLED", true)
+        ) {
+
+            android.util.Log.e("ICON_TEST","SETTING MISSED ICON")
+
+            holder.direction.setImageResource(R.drawable.ic_call_missed)
+
+        } else if (direction.equals("incoming", true)) {
+
+            android.util.Log.e("ICON_TEST","SETTING INCOMING ICON")
+
+            holder.direction.setImageResource(R.drawable.ic_call_incoming)
+
+        } else if (direction.equals("outgoing", true)) {
+
+            android.util.Log.e("ICON_TEST","SETTING OUTGOING ICON")
+
+            holder.direction.setImageResource(R.drawable.ic_call_outgoing)
+
         }
 
+        val status = when {
+
+            direction.equals("incoming", true) &&
+                    callStatus.equals("CANCELLED", true) ->
+                "Missed"
+
+            direction.equals("incoming", true) ->
+                "Incoming"
+
+            direction.equals("outgoing", true) ->
+                "Outgoing"
+
+            else ->
+                "Call"
+        }
+
+        holder.details.text =
+            "${formatInternational(peer)}\n$status • $totalCalls • $time"
         holder.btnInvite.visibility = View.GONE
 
         holder.btnAudio.visibility = View.VISIBLE

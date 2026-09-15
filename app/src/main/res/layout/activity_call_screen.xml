@@ -4,14 +4,15 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:padding="16dp"
-    android:background="#101010">
+    android:background="#2C3E50">
 
     <TextView
         android:id="@+id/txtCallerName"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Caller"
-        android:textSize="20sp"
+        android:textSize="26sp"
+        android:textStyle="bold"
         android:textColor="@android:color/white"
         android:layout_centerHorizontal="true"
         android:layout_marginTop="16dp" />
@@ -21,8 +22,8 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="00:00"
-        android:textSize="16sp"
-        android:textColor="@android:color/white"
+        android:textSize="18sp"
+        android:textColor="#D0D0D0"
         android:layout_below="@id/txtCallerName"
         android:layout_centerHorizontal="true"
         android:layout_marginTop="8dp" />
@@ -33,10 +34,10 @@
     <FrameLayout
         android:id="@+id/remoteVideoContainer"
         android:layout_width="match_parent"
-        android:layout_height="300dp"
+        android:layout_height="250dp"
         android:layout_below="@id/txtCallTimer"
         android:layout_marginTop="16dp"
-        android:background="#000000" />
+        android:background="#121212" />
 
     <!-- Local video container (small preview) -->
     <FrameLayout
@@ -55,9 +56,9 @@
         android:id="@+id/toggleCaptions"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:textOn="Captions ON"
-        android:textOff="Captions OFF"
-        android:checked="true"
+        android:textOn="Captions "
+        android:textOff="Captions ON"
+        android:checked="false"
         android:layout_centerHorizontal="true"
         android:layout_above="@id/recyclerCaptions"
         android:layout_marginBottom="6dp"/>
@@ -65,7 +66,7 @@
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerCaptions"
         android:layout_width="match_parent"
-        android:layout_height="250dp"
+        android:layout_height="220dp"
         android:background="#181818"
         android:layout_above="@id/controlLayout"
         android:layout_marginBottom="10dp"/>
@@ -76,52 +77,66 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:gravity="center"
         android:orientation="horizontal"
-        android:padding="20dp">
+        android:gravity="center_vertical"
+        android:weightSum="4"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="24dp">
 
+        <!-- END CALL -->
         <ImageButton
             android:id="@+id/btnEndCall"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_marginEnd="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="End Call"
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:layout_margin="4dp"
+            android:background="@drawable/call_button_ripple"
+            android:backgroundTint="#E53935"
             android:src="@drawable/endcall_icon"
             android:scaleType="centerInside"
-            android:padding="12dp"/>
+            android:padding="8dp"
+            android:contentDescription="End Call" />
 
+        <!-- MUTE -->
         <ImageButton
             android:id="@+id/btnMute"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_marginEnd="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:backgroundTint="#333333"
-            android:contentDescription="Mute / Unmute"
-            android:src="@drawable/ic_mic_on" />
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:layout_margin="4dp"
+            android:background="@drawable/call_button_ripple"
+            android:src="@drawable/ic_mic_on"
+            android:scaleType="centerInside"
+            android:padding="14dp"
+            android:contentDescription="Mute" />
 
+        <!-- SPEAKER -->
         <ImageButton
             android:id="@+id/btnSpeaker"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_marginEnd="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:backgroundTint="#333333"
-            android:contentDescription="Speaker On/Off"
-            android:src="@android:drawable/ic_lock_silent_mode_off" />
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:layout_margin="4dp"
+            android:background="@drawable/call_button_ripple"
+            android:src="@android:drawable/ic_lock_silent_mode_off"
+            android:scaleType="centerInside"
+            android:padding="14dp"
+            android:contentDescription="Speaker" />
 
+        <!-- VIDEO -->
         <ImageButton
             android:id="@+id/btnUpgradeToVideo"
-            android:layout_width="60dp"
-            android:layout_height="60dp"
-            android:layout_gravity="bottom|end"
-            android:layout_margin="24dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:backgroundTint="#3F51B5"
-            android:contentDescription="Toggle Video"
-            android:elevation="8dp"
-            android:src="@android:drawable/ic_menu_camera" />
+            android:layout_width="0dp"
+            android:layout_height="68dp"
+            android:layout_weight="1"
+            android:layout_margin="4dp"
+            android:background="@drawable/call_button_ripple"
+            android:src="@android:drawable/ic_menu_camera"
+            android:scaleType="centerInside"
+            android:padding="14dp"
+            android:contentDescription="Video" />
 
     </LinearLayout>
 
